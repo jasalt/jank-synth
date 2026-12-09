@@ -1,0 +1,93 @@
+(ns jank-synth.engine-test
+  "Engine: runtime-compiled patches, offline render, crossfade swaps, params,
+   the null real-time driver and retired-patch collection. No sound card needed."
+  (:require [jank-synth.engine :as engine])
+  (:include "jank_synth/engine.hpp" "unistd.h"))
+
+(defonce failures (atom []))
+
+(defn- check [label ok]
+  (when-not ok (swap! failures conj label))
+  ok)
+
+(defn- sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
+
+(defn- sine-src
+  "A patch: sine oscillator, frequency from param 0 (Hz), level from param 1."
+  [name]
+  (str "namespace jsynth::gen { struct " name " : jsynth::patch {\n"
+       "  daisysp::Oscillator osc;\n"
+       "  void init(float sr) override { osc.Init(sr); osc.SetAmp(1.0f); }\n"
+       "  void process(float const *p, float *out, int n) override {\n"
+       "    osc.SetFreq(p[0]);\n"
+       "    for(int i = 0; i < n; ++i) out[i] = p[1] * osc.Process();\n"
+       "  }\n"
+       "};\n"
+       "static bool " name "_registered = jsynth::register_type<" name ">(\"" name "\");\n"
+       "}\n"))
+
+(defn- compile-patch! []
+  (let [name (engine/next-name! "sine")]
+    (engine/compile-cpp! (sine-src name))
+    name))
+
+(defn- near? [a b eps] (< (abs (- a b)) eps))
+
+(defn -main [& _]
+  (engine/set-sample-rate! 48000)
+  (engine/set-gain! 1.0)
+  (engine/set-param! 0 440)
+  (engine/set-param! 1 0.5)
+
+  ;; Offline render of a runtime-compiled patch.
+  (let [p1 (compile-patch!)]
+    (check "patch registered" (engine/patch-known? p1))
+    (check "unknown patch rejected"
+           (try (engine/load! "nope") false
+                (catch cpp/jank.runtime.object_ref e (= "nope" (:patch (ex-data e))))))
+    (engine/load! p1)
+    (let [{:keys [peak rms finite?]} (engine/render! 48000)]
+      (check "finite" finite?)
+      (check "peak = level" (near? peak 0.5 0.01))
+      (check "rms of a sine" (near? rms 0.3536 0.01)))
+
+    ;; Param change is atomic, no recompile.
+    (engine/set-param! 1 0.25)
+    (check "param read back" (near? (engine/param 1) 0.25 1e-6))
+    (check "param takes effect" (near? (:peak (engine/render! 4800)) 0.25 0.01))
+
+    ;; Recompile and swap: crossfade, then the old patch is retired and freed.
+    (engine/reset-stats!)
+    (let [p2 (compile-patch!)]
+      (check "fresh name" (not= p1 p2))
+      (engine/load! p2)
+      (let [{:keys [finite? peak]} (engine/render! 4800)]
+        (check "swap finite" finite?)
+        (check "swap keeps level" (near? peak 0.25 0.01)))
+      (check "one swap" (= 1 (:swaps (engine/stats))))))
+
+  ;; Real-time null driver: swaps while running, no xruns.
+  (engine/reset-stats!)
+  (check "null driver" (= :null (engine/start! {:driver :null :frames 256})))
+  (check "running" (engine/running?))
+  (dotimes [_ 5]
+    (sleep-ms 100)
+    (engine/load! (compile-patch!))
+    (engine/set-param! 0 (+ 200 (rand-int 600))))
+  (sleep-ms 200)
+  (let [s (engine/scope 512)]
+    (check "scope size" (= 512 (count s)))
+    (check "scope non-silent" (some #(> (abs %) 0.01) s)))
+  (let [st (engine/stats)]
+    (engine/stop!)
+    (println "null driver stats:" (pr-str st))
+    (check "blocks rendered" (> (:blocks st) 100))
+    (check "swaps while running" (= 5 (:swaps st)))
+    (check "no xruns" (zero? (:xruns st))))
+  (check "stopped" (not (engine/running?)))
+  (check "nothing left to collect" (zero? (engine/collect!)))
+
+  (if (empty? @failures)
+    (println "engine render, swap and null driver passed")
+    (do (println "FAILED:" (pr-str @failures))
+        (cpp/exit 1))))

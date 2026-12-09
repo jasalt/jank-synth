@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# AOT-build and run each test; require its success line, since jank binaries
+# can exit 0 after an uncaught exception. JSYNTH_TEST_TIMEOUT (default 300 s)
+# per test so a hang fails the suite.
+set -uo pipefail
+cd "$(dirname "$0")"
+check() {
+  local out
+  out=$(./run "$1" --build-only 2>&1) || { printf '%s\n' "$out"; echo "run-tests: $1 failed to build" >&2; exit 1; }
+  out=$(timeout "${JSYNTH_TEST_TIMEOUT:-300}" ./run "$1" 2>&1)
+  case $? in
+    0) ;;
+    124) printf '%s\n' "$out"; echo "run-tests: $1 timed out" >&2; exit 1 ;;
+    *) printf '%s\n' "$out"; echo "run-tests: $1 exited non-zero" >&2; exit 1 ;;
+  esac
+  # PortAudio/ALSA probe noise on machines without a sound card.
+  grep -vE '^(ALSA lib|Cannot connect|jack server|JackShm)' <<<"$out"
+  grep -qE "$2" <<<"$out" || { echo "run-tests: $1 did not report success" >&2; exit 1; }
+}
+check engine-test '^engine render, swap and null driver passed$'
