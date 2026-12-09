@@ -10,6 +10,7 @@ in
     qt.qtbase
     qt.qtwayland
     pkgs.portaudio
+    pkgs.pipewire   # ALSA plugin: Nix alsa-lib can't load the host's
     pkgs.clang      # builds target/libdaisysp.so against the same glibc as jank
     pkgs.gcc
     pkgs.pkg-config
@@ -19,6 +20,10 @@ in
     # Same flag name as jank-qt: one glibc, no host-binary patching needed.
     JQT_NIX_ENV = "1";
     JANK = "${jank}/bin/jank";
+    # Host ALSA config (Fedora: /etc/alsa/conf.d/*pipewire*) routes the
+    # default device to PipeWire; Nix's alsa-lib looks for the plugin in its
+    # own store path unless told otherwise.
+    ALSA_PLUGIN_DIR = "${pkgs.pipewire}/lib/alsa-lib";
     QT_PLUGIN_PATH = "${qt.qtbase}/${pluginPrefix}:${qt.qtwayland}/${pluginPrefix}";
     FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
   };

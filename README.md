@@ -37,6 +37,7 @@ a precompiled header, which takes a while.
 | `./run <name>` | Runs `target/<name>`, an AOT build of `jank-synth.<name>` from `examples/` or `test/`. Rebuilds first when sources changed |
 | `./run <name> --build-only` | Only builds it |
 | `./build.sh <name>` | Always builds. `OPT=0..3` (default 2), `RUNTIME=dynamic\|static` (default dynamic) |
+| `./run demo [seconds]` | Audio demo, see below |
 | `./dev [name]` | JIT mode with nREPL: runs `jank-synth.dev-<name>` (default `dev-synth`). No dev entry points exist yet |
 
 For example:
@@ -51,6 +52,32 @@ in them too. `./run` sets `CPATH` to `native/` and the DaisySP sources,
 because the binary's built-in compiler doesn't get the build's `-I` flags.
 To run a binary without `./run`, set that `CPATH` yourself. Details are in
 [docs/findings.md](docs/findings.md#m02-engine-and-runtime-compiles-in-aot-binaries).
+
+## Audio demo
+
+On a machine with a sound card (Fedora host, PipeWire):
+
+```sh
+devenv shell -- ./run demo        # 4 s saw arpeggio, then prints stats
+devenv shell -- ./run demo 10     # 10 s
+```
+
+It compiles a patch at runtime, plays it through PortAudio's default device,
+and changes the frequency parameter four times a second. The first line
+prints the driver used. `driver: :null (no sound card: silent)` means
+PortAudio couldn't open a device and the demo fell back to the null driver.
+To get an error instead of the fallback, force PortAudio:
+
+```sh
+JSYNTH_DRIVER=portaudio devenv shell -- ./run demo
+```
+
+The shell sets `ALSA_PLUGIN_DIR` to Nix's PipeWire ALSA plugin, because the
+host's ALSA config sends the default device to PipeWire. Without it, PortAudio
+prints `cannot open libasound_module_pcm_pipewire.so` and finds no device.
+Other PortAudio/ALSA/JACK probe messages on stderr are harmless. Run this from
+a session that has a PipeWire server (your desktop login, not an SSH or VM
+shell without one). Otherwise it fails with `Unanticipated host error`.
 
 ## REPL
 

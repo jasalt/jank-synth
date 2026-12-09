@@ -1,0 +1,45 @@
+(ns jank-synth.demo
+  "Audio demo: compiles a saw-oscillator patch at runtime, plays a short
+   arpeggio by writing the frequency param, then stops.
+
+   ./run demo [seconds]      AOT
+   Driver: JSYNTH_DRIVER=portaudio|null|auto (default auto: PortAudio,
+   falling back to the null driver when there is no sound card)."
+  (:require [jank-synth.engine :as e])
+  (:include "unistd.h" "cstdlib"))
+
+(defn- sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
+
+(defn- saw-src [name]
+  (str "namespace jsynth::gen { struct " name " : jsynth::patch {\n"
+       "  daisysp::Oscillator osc;\n"
+       "  void init(float sr) override {\n"
+       "    osc.Init(sr); osc.SetAmp(1.0f);\n"
+       "    osc.SetWaveform(daisysp::Oscillator::WAVE_POLYBLEP_SAW);\n"
+       "  }\n"
+       "  void process(float const *p, float *out, int n) override {\n"
+       "    osc.SetFreq(p[0]);\n"
+       "    for(int i = 0; i < n; ++i) out[i] = p[1] * osc.Process();\n"
+       "  }\n"
+       "};\n"
+       "static bool r_" name " = jsynth::register_type<" name ">(\"" name "\"); }\n"))
+
+(defn- env-driver []
+  (let [d (cpp/getenv "JSYNTH_DRIVER")]
+    (if (cpp/== d cpp/nullptr) :auto (keyword (str (cpp/std.string d))))))
+
+(defn -main [& args]
+  (let [seconds (if (seq args) (parse-long (first args)) 4)
+        driver (e/start! {:driver (env-driver)})]
+    (println "driver:" driver (when (= :null driver) "(no sound card: silent)"))
+    (e/set-gain! 0.5)
+    (e/set-param! 0 220)
+    (e/set-param! 1 0.3)
+    (let [p (e/next-name! "saw")]
+      (e/compile-cpp! (saw-src p))
+      (e/load! p))
+    (doseq [f (take (* 4 seconds) (cycle [220 277 330 440]))]
+      (e/set-param! 0 f)
+      (sleep-ms 250))
+    (println (e/stats))
+    (e/stop!)))
