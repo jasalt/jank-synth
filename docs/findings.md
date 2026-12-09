@@ -58,3 +58,9 @@ What it took for live compiles (`eval` of `cpp/raw`) to work in `./run` binaries
 
 Generated code registers with
 `static bool r = jsynth::register_type<patch_v3>("patch_v3");`.
+
+## M0.3: PortAudio on real hardware
+
+`./run demo` played through PortAudio's default device on the Fedora 44 host
+(PipeWire), from `devenv shell`. This needed `ALSA_PLUGIN_DIR` pointing at
+Nix's PipeWire ALSA plugin (set in `devenv.nix`).
