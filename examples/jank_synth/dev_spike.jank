@@ -1,0 +1,10 @@
+(ns jank-synth.dev-spike
+  "./dev spike: the spike UI in JIT mode with an nREPL server."
+  (:require [jank-qt.core :as qt]
+            [jank-synth.spike :as spike]
+            [jank.nrepl.server.core :as nrepl]))
+
+(reset! qt/nrepl-start nrepl/background-main)
+
+(defn -main [& args]
+  (apply spike/-main args))

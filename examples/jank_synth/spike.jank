@@ -1,0 +1,148 @@
+(ns jank-synth.spike
+  "M0 spike UI: saw/square -> SVF lowpass, a cutoff dial, a resonance slider,
+   a waveform combo box that recompiles the patch live, a scope and engine
+   stats.
+
+   ./run spike          AOT
+   ./dev spike          JIT with nREPL; redefine `draw-scope`, `patch-src`
+                        or `ui-tick!` while it plays.
+
+   Params: 0 frequency (Hz), 1 level, 2 cutoff (Hz), 3 resonance (0..1).
+   Driver from JSYNTH_DRIVER (default auto)."
+  (:require [jank-qt.core :as qt]
+            [jank-qt.native :as n]
+            [jank-qt.paint :as paint]
+            [jank-synth.engine :as e])
+  (:include "jank_qt/native.hpp" "cstdlib" "cmath"))
+
+(def waveforms
+  {"saw" "WAVE_POLYBLEP_SAW"
+   "square" "WAVE_POLYBLEP_SQUARE"
+   "triangle" "WAVE_POLYBLEP_TRI"
+   "sine" "WAVE_SIN"})
+
+(defonce ui-state (atom {:waveform "saw" :scope []}))
+
+;; ---- patch ------------------------------------------------------------------
+
+(defn patch-src
+  "C++ for a patch named `name` with the given DaisySP waveform constant."
+  [name wave]
+  (str "namespace jsynth::gen { struct " name " : jsynth::patch {\n"
+       "  daisysp::Oscillator osc; daisysp::Svf svf;\n"
+       "  void init(float sr) override {\n"
+       "    osc.Init(sr); osc.SetAmp(1.0f);\n"
+       "    osc.SetWaveform(daisysp::Oscillator::" wave ");\n"
+       "    svf.Init(sr);\n"
+       "  }\n"
+       "  void process(float const *p, float *out, int n) override {\n"
+       "    osc.SetFreq(p[0]); svf.SetFreq(p[2]); svf.SetRes(p[3]);\n"
+       "    for(int i = 0; i < n; ++i) { svf.Process(osc.Process()); out[i] = p[1] * svf.Low(); }\n"
+       "  }\n"
+       "};\n"
+       "static bool r_" name " = jsynth::register_type<" name ">(\"" name "\"); }\n"))
+
+(defn recompile!
+  "Compile and swap in a patch for the current waveform. Runs off the GUI
+   thread is fine; returns the compile time in ms."
+  []
+  (let [t0 (#'clojure.core/current-time)
+        p (e/next-name! "spike")]
+    (e/compile-cpp! (patch-src p (get waveforms (:waveform @ui-state))))
+    (e/load! p)
+    (/ (- (#'clojure.core/current-time) t0) 1000000.0)))
+
+;; ---- UI ---------------------------------------------------------------------
+
+(defn- log-hz
+  "Dial position 0..1000 -> 40 Hz..12 kHz, logarithmic."
+  [v]
+  (* 40.0 (cpp/std.pow 300.0 (cpp/cast cpp/double (/ v 1000.0)))))
+
+(defn draw-scope [_id w h]
+  (let [samples (:scope @ui-state)
+        n (count samples)
+        mid (/ h 2.0)]
+    [[:background "#101418"]
+     [:polyline "#2a3440" 1 [[0 mid] [w mid]]]
+     [:polyline "#5ee0a0" 1.5
+      (if (< n 2)
+        []
+        ;; (/ i (dec n)) on integers truncates in jank; keep it double.
+        (map-indexed (fn [i s] [(* w (/ (double i) (dec n)))
+                                (- mid (* mid 0.9 (max -1.0 (min 1.0 (* 2.0 s)))))])
+                     samples))]]))
+
+(defn- trigger-index
+  "First rising zero crossing in the first half, so the trace stands still."
+  [s]
+  (let [half (quot (count s) 2)]
+    (or (first (filter #(and (<= (nth s %) 0.0) (> (nth s (inc %)) 0.0)) (range half)))
+        0)))
+
+(defn ui-tick!
+  "Every ~33 ms on the GUI thread: grab the scope, repaint, update stats."
+  [{:keys [scope stats]}]
+  (let [raw (e/scope 1024)
+        i (trigger-index raw)]
+    (swap! ui-state assoc :scope (subvec raw i (+ i 512))))
+  (paint/update! scope)
+  (let [{:keys [driver xruns swaps max-block-us]} (e/stats)]
+    (qt/set! stats :text (str (name driver) " · " (int (e/sample-rate)) " Hz"
+                              " · swaps " swaps " · xruns " xruns
+                              " · worst block " (int max-block-us) " µs"
+                              (when-let [ms (:compile-ms @ui-state)]
+                                (str " · last compile " (int ms) " ms"))))))
+
+(defn- labelled [parent text widget-type props]
+  (let [row (qt/make :QWidget {:layout :hbox} parent)]
+    (qt/make :QLabel {:text text :minimum-size {:width 80 :height 0}} row)
+    (qt/make widget-type props row)))
+
+(defn ui []
+  (let [win (qt/make :QWidget {:window-title "jank-synth spike" :layout :vbox
+                               :size {:width 640 :height 460}})
+        scope (paint/make #'draw-scope {:object-name "scope" :minimum-size {:width 600 :height 260}} win)
+        controls (qt/make :QWidget {:layout :hbox} win)
+        cutoff (labelled controls "Cutoff" :QDial
+                         {:object-name "cutoff" :minimum 0 :maximum 1000 :value 500 :notches-visible true
+                          :minimum-size {:width 90 :height 90}})
+        side (qt/make :QWidget {:layout :vbox} controls)
+        res (labelled side "Resonance" :QSlider
+                      {:object-name "resonance" :orientation :horizontal :minimum 0 :maximum 95 :value 30})
+        pitch (labelled side "Pitch" :QSlider
+                        {:object-name "pitch" :orientation :horizontal :minimum 30 :maximum 880 :value 110})
+        wave (labelled side "Waveform" :QComboBox {:object-name "waveform"})
+        stats (qt/make :QLabel {:object-name "stats" :text "starting…"} win)
+        timer (qt/make :QTimer {:interval 33} win)]
+    (n/with [c QComboBox wave]
+      (doseq [w (keys waveforms)] (cpp/.addItem c (str w))))
+    (qt/set! wave :current-text (:waveform @ui-state))
+    ;; Param changes write atomics only; no recompile.
+    (qt/on! cutoff :value-changed #(e/set-param! 2 (log-hz %)))
+    (qt/on! res :value-changed #(e/set-param! 3 (/ % 100.0)))
+    (qt/on! pitch :value-changed #(e/set-param! 0 %))
+    ;; Structural change: generate, compile and swap a new patch.
+    (qt/on! wave :current-text-changed
+            (fn [w]
+              (swap! ui-state assoc :waveform w)
+              (swap! ui-state assoc :compile-ms (recompile!))))
+    (e/set-param! 0 110) (e/set-param! 1 0.3)
+    (e/set-param! 2 (log-hz 500)) (e/set-param! 3 0.3)
+    (qt/on! timer :timeout #(ui-tick! {:scope scope :stats stats}))
+    (qt/on! win :destroyed #(e/stop!))
+    (n/with [t QTimer timer] (cpp/.start t))
+    (qt/show! win)
+    win))
+
+(defn- env-driver []
+  (let [d (cpp/getenv "JSYNTH_DRIVER")]
+    (if (cpp/== d cpp/nullptr) :auto (keyword (str (cpp/std.string d))))))
+
+(defn -main [& _]
+  (println "driver:" (e/start! {:driver (env-driver)}))
+  (e/set-gain! 0.5)
+  (swap! ui-state assoc :compile-ms (recompile!))
+  (try
+    (qt/run! ui {:nrepl? true})
+    (finally (e/stop!))))
