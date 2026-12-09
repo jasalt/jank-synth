@@ -1,0 +1,77 @@
+(ns jank-synth.recompile-bench
+  "Memory and time per live recompile: ./run recompile-bench [n]
+
+   Compiles n distinct patches (Oscillator -> Svf) at runtime, loading each
+   into the running null driver, and reports RSS growth and compile time.
+   Old patch code stays loaded (JIT code can't be unloaded); the objects
+   themselves are freed by collect!."
+  (:require [jank-synth.engine :as e])
+  (:include "unistd.h" "cstdio"))
+
+(defn- sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
+
+(defn- now-ms [] (/ (#'clojure.core/current-time) 1000000.0))
+
+;; slurp returns "" for /proc files (they report size 0), so read in C++.
+(cpp/raw "#include <cstdio>
+#include <unistd.h>
+namespace jsynth::bench {
+  inline long rss_kb() {
+    long pages = 0, resident = 0;
+    FILE *f = std::fopen(\"/proc/self/statm\", \"r\");
+    if(!f) return -1;
+    if(std::fscanf(f, \"%ld %ld\", &pages, &resident) != 2) resident = -1;
+    std::fclose(f);
+    return resident < 0 ? -1 : resident * (sysconf(_SC_PAGESIZE) / 1024);
+  }
+}")
+
+(defn- rss-kb [] (cpp/jsynth.bench.rss_kb))
+
+(defn- patch-src [name]
+  (str "namespace jsynth::gen { struct " name " : jsynth::patch {\n"
+       "  daisysp::Oscillator osc; daisysp::Svf svf;\n"
+       "  void init(float sr) override {\n"
+       "    osc.Init(sr); osc.SetAmp(1.0f);\n"
+       "    osc.SetWaveform(daisysp::Oscillator::WAVE_POLYBLEP_SAW);\n"
+       "    svf.Init(sr); svf.SetRes(0.3f);\n"
+       "  }\n"
+       "  void process(float const *p, float *out, int n) override {\n"
+       "    osc.SetFreq(p[0]); svf.SetFreq(p[2]);\n"
+       "    for(int i = 0; i < n; ++i) { svf.Process(osc.Process()); out[i] = p[1] * svf.Low(); }\n"
+       "  }\n"
+       "};\n"
+       "static bool r_" name " = jsynth::register_type<" name ">(\"" name "\"); }\n"))
+
+(defn- compile-load! []
+  (let [p (e/next-name! "bench")]
+    (e/compile-cpp! (patch-src p))
+    (e/load! p)))
+
+(defn -main [& args]
+  (let [n (if (seq args) (parse-long (first args)) 100)]
+    (e/start! {:driver :null})
+    (e/set-param! 0 110) (e/set-param! 1 0.3) (e/set-param! 2 800)
+    ;; Warm-up: first compile pays for one-off JIT/PCH setup.
+    (dotimes [_ 3] (compile-load!) (sleep-ms 20))
+    (e/collect!)
+    (let [rss0 (rss-kb)
+          t0 (now-ms)
+          samples (vec (for [i (range n)]
+                         (do (compile-load!)
+                             (sleep-ms 20) ; let the crossfade finish
+                             (e/collect!)
+                             (when (zero? (mod (inc i) (max 1 (quot n 5))))
+                               [(inc i) (- (rss-kb) rss0)]))))
+          t1 (now-ms)
+          rss1 (rss-kb)
+          st (e/stats)]
+      (e/stop!)
+      (doseq [[i kb] (remove nil? samples)]
+        (println (str "after " i " recompiles: +" kb " KiB")))
+      (println (str "recompiles: " n
+                    ", mean compile+load: " (int (- (/ (- t1 t0) n) 20)) " ms"
+                    ", RSS growth: " (- rss1 rss0) " KiB"
+                    " (" (int (/ (- rss1 rss0) n)) " KiB/recompile)"
+                    ", xruns: " (:xruns st)
+                    ", max block: " (:max-block-us st) " us")))))
