@@ -1,0 +1,289 @@
+(ns jank-synth.ui
+  "Patch editor (M2). The patch is jank data; the node panels are a view of
+   it, generated from the node catalogue and kept in sync with jank-qt.ui.
+
+   - One panel per node: sliders for :live params (write atomics, no
+     recompile), buttons for :static params (recompile), move/remove.
+   - Toolbar: presets (load/save), undo/redo, add node, show C++.
+   - Computer keyboard plays notes: A W S E D F T G Y H U J K = C..C,
+     Z / X octave down/up.
+   - Scope, engine stats, last error.
+
+   (ui/open!) after (qt/start!) from a REPL, or ./run editor."
+  (:require [clojure.string :as str]
+            [jank-qt.core :as qt]
+            [jank-qt.native :as n]
+            [jank-qt.paint :as paint]
+            [jank-qt.ui :as ui]
+            [jank-synth.core :as synth]
+            [jank-synth.engine :as e]
+            [jank-synth.nodes :as nodes]
+            [jank-synth.presets :as presets])
+  (:include "jank_qt/native.hpp" "cmath" "QScrollArea"))
+
+;; :error last error, :octave keyboard octave, :held MIDI note held,
+;; :scope samples, :source-for patch whose C++ is shown.
+(defonce view-state (atom {:error nil :octave 4 :held nil :scope []}))
+
+(defn- report!
+  "Run f; show its error in the editor instead of throwing."
+  [f]
+  (try (f) (swap! view-state assoc :error nil)
+       (catch cpp/jank.runtime.object_ref ex
+         (swap! view-state assoc :error (or (ex-message ex) (pr-str ex))))
+       (catch cpp/std.exception ex
+         (swap! view-state assoc :error (str (cpp/.what ex))))))
+
+(defn- edit!
+  "Load (f current-patch); errors show in the editor."
+  [f]
+  (report! #(synth/load-patch! (f (synth/patch)))))
+
+;; ---- patch editing: pure functions on patch data -----------------------------
+
+(defn- with-sections [p]
+  (let [v (:voice p)]
+    (assoc p :voice (if (keyword? (first v)) [v] (vec v)) :chain (vec (:chain p)))))
+
+(defn remove-node [p section i]
+  (let [p (with-sections p)
+        v (get p section)]
+    (assoc p section (vec (concat (subvec v 0 i) (subvec v (inc i)))))))
+
+(defn move-node [p section i delta]
+  (let [p (with-sections p)
+        v (get p section)
+        j (+ i delta)]
+    (if (and (<= 0 j) (< j (count v)))
+      (assoc p section (assoc v i (nth v j) j (nth v i)))
+      p)))
+
+(defn add-node
+  "Sources go to :voice; others to :chain, before any :post nodes."
+  [p type]
+  (let [p (with-sections p)]
+    (if (= :source (:role (nodes/node type)))
+      (update p :voice conj [type {}])
+      (let [chain (:chain p)
+            k (or (first (keep-indexed #(when (= :post (:role (nodes/node (first %2)))) %1) chain))
+                  (count chain))]
+        (assoc p :chain (vec (concat (subvec chain 0 k) [[type {}]] (subvec chain k))))))))
+
+;; ---- param value <-> slider position -----------------------------------------
+
+(def steps 1000)
+
+(defn- log-scale? [{:keys [min max]}]
+  (and (pos? min) (>= (/ (double max) min) 100)))
+
+(defn ->slider [spec v]
+  (let [{:keys [min max]} spec
+        t (if (log-scale? spec)
+            (/ (cpp/std.log (cpp/cast cpp/double (/ (double v) min)))
+               (cpp/std.log (cpp/cast cpp/double (/ (double max) min))))
+            (/ (- v min) (double (- max min))))]
+    (int (+ 0.5 (* steps (clojure.core/max 0.0 (clojure.core/min 1.0 t)))))))
+
+(defn <-slider [spec pos]
+  (let [{:keys [min max]} spec
+        t (/ pos (double steps))]
+    (if (log-scale? spec)
+      (* min (cpp/std.pow (cpp/cast cpp/double (/ (double max) min)) (cpp/cast cpp/double t)))
+      (+ min (* t (- max min))))))
+
+(defn fmt
+  "Short display of a param value."
+  [v]
+  (let [a (abs v)]
+    (cond (zero? v) "0"
+          (>= a 100) (str (int (+ v (if (neg? v) -0.5 0.5))))
+          (>= a 10) (str (/ (int (* v 10)) 10.0))
+          :else (str (/ (int (* v 1000)) 1000.0)))))
+
+;; ---- node panels (declarative) -----------------------------------------------
+
+(defn- wname [& parts] (apply str (interpose "-" (map name parts))))
+
+(defn- param-row [{:keys [id type values]} k]
+  (let [spec (get-in nodes/catalogue [type :params k])
+        v (get values k)]
+    [:QWidget {:key (name k) :layout [:hbox {:margins 0 :spacing 6}]}
+     [:QLabel {:text (name k) :minimum-size {:width 70 :height 0}}]
+     (if (= :live (:kind spec))
+       [:QSlider {:orientation :horizontal :minimum 0 :maximum steps :stretch 1
+                  :value (->slider spec v) :object-name (wname :param id k)
+                  :on {:value-changed (fn [pos]
+                                        ;; Re-renders set :value; skip echoes.
+                                        (when (not= pos (->slider spec (synth/get-param id k)))
+                                          (report! #(synth/set! id k (<-slider spec pos)))))}}]
+       [:QWidget {:layout [:hbox {:margins 0 :spacing 2}] :stretch 1}
+        (for [opt (sort (keys (:values spec)))]
+          [:QPushButton {:key (name opt) :text (name opt) :checkable true :checked (= opt v)
+                         :object-name (wname :param id k opt)
+                         :on {:clicked (fn [] (report! #(synth/set! id k opt)))}}])])
+     [:QLabel {:text (if (keyword? v) "" (str (fmt v) (when (:unit spec) (str " " (:unit spec)))))
+               :minimum-size {:width 70 :height 0}}]]))
+
+(defn- node-panel [{:keys [id type path] :as node}]
+  (let [[section i] path
+        doc (:doc (nodes/node type))
+        button (fn [text tip f] [:QPushButton {:text text :tool-tip tip :object-name (wname tip id)
+                                               :maximum-size {:width 30 :height 26}
+                                               :on {:clicked (fn [] (edit! f))}}])]
+    [:QGroupBox {:key (str (name section) "/" (name id) "/" (name type))
+                 :title (if (= id type) (name id) (str (name id) " (" (name type) ")"))
+                 :object-name (wname :node id)
+                 :layout [:vbox {:spacing 2 :margins 6}]}
+     [:QWidget {:layout [:hbox {:margins 0}]}
+      [:QLabel {:text (or doc "") :stretch 1 :word-wrap true}]
+      (button "↑" "up" #(move-node % section i -1))
+      (button "↓" "down" #(move-node % section i 1))
+      (button "✕" "remove" #(remove-node % section i))]
+     (for [k (nodes/param-keys type)] (param-row node k))]))
+
+(defn nodes-view []
+  [:QWidget {:layout [:vbox {:spacing 6 :margins 2}]}
+   (for [n (:nodes (:layout @synth/state))] (node-panel n))
+   [:QWidget {:key "spacer" :stretch 1}]])
+
+;; ---- scope and keyboard ------------------------------------------------------
+
+(defn draw-scope [_id w h]
+  (let [samples (:scope @view-state)
+        n (count samples)
+        mid (/ h 2.0)]
+    [[:background "#101418"]
+     [:polyline "#2a3440" 1 [[0 mid] [w mid]]]
+     [:polyline "#5ee0a0" 1.5
+      (if (< n 2) []
+          (map-indexed (fn [i s] [(* w (/ (double i) (dec n)))
+                                  (- mid (* mid 0.9 (max -1.0 (min 1.0 s))))])
+                       samples))]]))
+
+(defn- trigger-index [s]
+  (let [half (quot (count s) 2)]
+    (or (first (filter #(and (<= (nth s %) 0.0) (> (nth s (inc %)) 0.0)) (range half))) 0)))
+
+;; Semitones above C for the home row and the black keys above it.
+(def keymap {"a" 0 "w" 1 "s" 2 "e" 3 "d" 4 "f" 5 "t" 6 "g" 7 "y" 8 "h" 9 "u" 10 "j" 11 "k" 12})
+
+(defn key-event!
+  "Keyboard as piano. Returns true when the key was used."
+  [{:keys [type text auto-repeat]}]
+  (let [t (when (string? text) (str/lower-case text))
+        semi (get keymap t)]
+    (cond
+      auto-repeat (boolean semi)
+      (and semi (= type :key-press))
+      (let [note (+ (* 12 (inc (:octave @view-state))) semi)]
+        (synth/note-on! note 0.9)
+        (swap! view-state assoc :held note)
+        true)
+      (and semi (= type :key-release))
+      (do (when (= (:held @view-state) (+ (* 12 (inc (:octave @view-state))) semi))
+            (synth/note-off!)
+            (swap! view-state assoc :held nil))
+          true)
+      (and (= type :key-press) (#{"z" "x"} t))
+      (do (swap! view-state update :octave #(max 0 (min 8 (+ % (if (= t "z") -1 1)))))
+          true)
+      :else false)))
+
+;; ---- window ------------------------------------------------------------------
+
+(defonce windows (atom nil))
+
+(defn- refresh-presets! [combo current]
+  (n/with [c QComboBox combo]
+    (let [want (vec (presets/list-presets))
+          have (vec (for [i (range (cpp/.count c))]
+                      (str (cpp/.toStdString (cpp/.itemText c (cpp/cast cpp/int i))))))]
+      (when (not= want have)
+        (cpp/.clear c)
+        (doseq [p want] (cpp/.addItem c (str p))))))
+  (when current (qt/set! combo :current-text current)))
+
+(defn- fill-types! [combo]
+  (n/with [c QComboBox combo]
+    (doseq [t (sort (keys nodes/catalogue))] (cpp/.addItem c (name t))))
+  (qt/set! combo :current-text "svf"))
+
+(defn- set-scroll-widget! [area w]
+  (n/with [a QScrollArea area
+           c QWidget w]
+    (cpp/.setWidget a c)))
+
+(defn tick!
+  "Every ~33 ms: scope, stats, error, undo buttons, C++ view."
+  [{:keys [scope status error undo redo source]}]
+  (let [raw (e/scope 1024)
+        i (trigger-index raw)]
+    (swap! view-state assoc :scope (subvec raw i (+ i 512))))
+  (paint/update! scope)
+  (let [{:keys [driver xruns swaps max-block-us]} (e/stats)
+        {:keys [octave error]} @view-state]
+    (qt/set! status :text (str "keys A–K play C" octave ", Z/X octave · " (name driver)
+                               " · " (int (e/sample-rate)) " Hz · swaps " swaps
+                               " · xruns " xruns " · worst block " (int max-block-us) " µs"))
+    (qt/set! (:error-label @windows) :text (or error ""))
+    (qt/set! (:error-label @windows) :visible (boolean error)))
+  (let [h @synth/history]
+    (qt/set! undo :enabled (boolean (seq (:undo h))))
+    (qt/set! redo :enabled (boolean (seq (:redo h)))))
+  (when (qt/get source :visible)
+    (let [p (synth/patch)]
+      (when (not= p (:source-for @view-state))
+        (swap! view-state assoc :source-for p)
+        (qt/set! source :plain-text (str (synth/source)))))))
+
+(defn open!
+  "Build the editor window; returns its id. Needs a running engine and a
+   loaded patch."
+  []
+  (let [win (qt/make :QWidget {:window-title "jank-synth" :layout :vbox :object-name "editor"
+                               :size {:width 720 :height 820}})
+        bar (qt/make :QWidget {:layout :hbox} win)
+        preset-box (qt/make :QComboBox {:object-name "presets" :minimum-size {:width 120 :height 0}} bar)
+        load (qt/make :QPushButton {:text "Load" :object-name "load"} bar)
+        save-name (qt/make :QLineEdit {:object-name "preset-name" :placeholder-text "name"
+                                       :minimum-size {:width 110 :height 0}} bar)
+        save (qt/make :QPushButton {:text "Save" :object-name "save"} bar)
+        undo (qt/make :QPushButton {:text "Undo" :object-name "undo"} bar)
+        redo (qt/make :QPushButton {:text "Redo" :object-name "redo"} bar)
+        types (qt/make :QComboBox {:object-name "add-type"} bar)
+        add (qt/make :QPushButton {:text "Add" :object-name "add"} bar)
+        show-src (qt/make :QCheckBox {:text "C++" :object-name "show-source"} bar)
+        scope (paint/make #'draw-scope {:object-name "scope" :minimum-size {:width 600 :height 150}} win)
+        area (qt/make :QScrollArea {:object-name "nodes" :widget-resizable true} win)
+        source (qt/make :QPlainTextEdit {:object-name "source" :read-only true :visible false
+                                         :minimum-size {:width 600 :height 220}
+                                         :style-sheet "font-family: monospace; font-size: 11px"} win)
+        error-label (qt/make :QLabel {:object-name "error" :word-wrap true :visible false
+                                      :style-sheet "color: #e05050"} win)
+        status (qt/make :QLabel {:object-name "status"} win)
+        timer (qt/make :QTimer {:interval 33} win)
+        mount (ui/mount! 0 #'nodes-view {:watch [synth/state]})]
+    (set-scroll-widget! area (ui/root mount))
+    (refresh-presets! preset-box nil)
+    (fill-types! types)
+    (reset! windows {:win win :mount mount :error-label error-label :presets preset-box})
+    (qt/on! load :clicked
+            (fn [] (let [nm (qt/get preset-box :current-text)]
+                      (report! #(synth/load-patch! (presets/load-preset nm)))
+                      (qt/set! save-name :text nm))))
+    (qt/on! save :clicked
+            (fn [] (let [nm (qt/get save-name :text)]
+                      (report! #(presets/save-preset! nm (synth/patch)))
+                      (refresh-presets! preset-box nm))))
+    (qt/on! undo :clicked (fn [] (report! synth/undo!)))
+    (qt/on! redo :clicked (fn [] (report! synth/redo!)))
+    (qt/on! add :clicked (fn [] (edit! #(add-node % (keyword (qt/get types :current-text))))))
+    (qt/on! show-src :toggled (fn [on] (qt/set! source :visible on)))
+    ;; Keys anywhere in the window play notes, except while typing a name.
+    (doseq [ev [:key-press :key-release]]
+      (qt/on-event! win ev #(key-event! %)))
+    (qt/on! timer :timeout
+            #(tick! {:scope scope :status status :undo undo :redo redo :source source}))
+    (n/with [t QTimer timer] (cpp/.start t))
+    (qt/show! win)
+    win))
