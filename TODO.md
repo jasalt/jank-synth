@@ -2,6 +2,7 @@
 
 Project name: **jank-synth** (namespaces `jank-synth.*`, files `src/jank_synth/`).
 Plan: [PLAN.md](PLAN.md). Findings: [docs/findings.md](docs/findings.md).
+Gotchas: [docs/gotchas.md](docs/gotchas.md).
 
 ## Guidelines
 

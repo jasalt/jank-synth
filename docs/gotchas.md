@@ -1,0 +1,156 @@
+# Gotchas
+
+Problems hit while building jank-synth, with what to do instead. jank-qt's
+[jank-gotchas.md](../../jank-qt/docs/jank-gotchas.md) covers more general
+jank behaviour (`catch :default`, `format`, `cpp/new`, …). Measurements and
+background are in [findings.md](findings.md).
+
+Checked with jank `/nix/store/hm5i5irvlvxb81n32wfzn53k9n6hhgfh-jank-git`
+(2026-12). Re-check when upgrading.
+
+## Live C++ compiles in AOT binaries
+
+### The static runtime has no `eval`
+
+```
+error: The 'eval' feature is unsupported in a static runtime.
+```
+
+`jank compile` defaults to `--runtime static`, so `(eval (list 'cpp/raw src))`
+fails in the binary. **Do:** `build.sh` passes `--runtime dynamic`, which
+links `libLLVM` and `libclang-cpp`. `RUNTIME=static ./build.sh x` is only
+for programs that never compile at runtime.
+
+### The binary's JIT gets no `-I` flags
+
+Generated code that includes a project header fails with
+`'jank_synth/patch.hpp' file not found` (or later, `daisysp.h`). The build's
+`-I` flags don't carry over to the binary's built-in compiler. **Do:** `run`
+exports `CPATH=native:vendor/DaisySP/Source`. Set it yourself if you run a
+binary directly.
+
+### `inline` globals get a second copy in the runtime JIT
+
+With the patch registry `inline` in a header, the AOT binary and code
+compiled at runtime each had their own copy. Patches registered fine and were
+then not found: `jank-synth: unknown patch sine_v1`. In `./dev` (JIT only)
+the same code worked.
+
+**Do:** state that generated code shares with the engine lives in a shared
+library: `native/jank_synth/registry.cpp` → `target/libjanksynth.so`,
+declared (not defined) in `patch.hpp`. State only the engine touches can stay
+`inline` in `engine.hpp`.
+
+### Generated code includes `patch.hpp`, not `engine.hpp`
+
+`engine.hpp` pulls in `portaudio.h`, which isn't on `CPATH`.
+`e/compile-cpp!` prepends `#include "jank_synth/patch.hpp"`. Generated
+code registers with `jsynth::register_type<T>("T")`: `register_patch` takes a
+plain function pointer, and a lambda returning `T*` doesn't convert to it.
+
+## C++ inside jank
+
+### Qt macros clash with ordinary identifiers in headers
+
+A member named `slots` in `engine.hpp` compiled in AOT but failed in
+`./dev spike`, where jank-qt's Qt headers were included first:
+
+```
+engine.hpp:33:17: error: structured binding declaration not permitted in this context
+    patch *slots[size]{};
+```
+
+Qt `#define`s `signals`, `slots` and `emit`. Don't use those names in any
+header that may share a translation unit with Qt (jank-qt has the same issue
+for captured locals).
+
+### A namespace using `jank-qt.native/with` must include its header
+
+`(n/with [c QComboBox id] …)` expands to `cpp/jqt.as.…` calls. Without
+`"jank_qt/native.hpp"` in the *calling* ns's `:include`, analysis fails with
+``Unable to find `jqt` within the global namespace``.
+
+### Nullable C strings
+
+`(cpp/getenv "X")` returns a `char*` that may be null. Check before
+converting:
+
+```clojure
+(let [d (cpp/getenv "JSYNTH_DRIVER")]
+  (if (cpp/== d cpp/nullptr) :auto (keyword (str (cpp/std.string d)))))
+```
+
+## jank vs Clojure
+
+### `/` on integers truncates
+
+```clojure
+(/ 3 4)          ;; jank: 0     Clojure: 3/4
+(/ (double 3) 4) ;; 0.75
+```
+
+The scope computed x as `(* w (/ i (dec n)))`, so every point had x = 0 and
+the trace drew as a flat line. The test counted trace pixels and still
+passed. **Do:** make one operand a double. Test drawings for their *shape*
+(spike-test checks how many rows the trace spans), not just that pixels
+exist.
+
+### No `Math/…`
+
+`Math/pow` is ``The symbol `Math/pow` could not be resolved``. Use
+`(cpp/std.pow 300.0 (cpp/cast cpp/double x))` with `"cmath"` in the ns
+`:include`.
+
+### `slurp` of `/proc` files returns `""`
+
+`/proc/self/statm` reports size 0, so `(slurp "/proc/self/statm")` is empty
+and parsing it gives `nil`. Read such files in C++ (see
+`examples/jank_synth/recompile_bench.jank`).
+
+## Running things
+
+### Program arguments to `run-main` need `--`
+
+```sh
+$JANK … run-main jank-synth.recompile-bench 100     # Error: Extra positional args: 100
+$JANK … run-main jank-synth.recompile-bench -- 100  # ok
+```
+
+`./run name args…` passes them straight to the binary; no `--` needed there.
+
+### Piped input to the terminal REPL is read line by line
+
+Piping a file into `jank … repl` fails on any form that spans lines
+(`Unterminated list`, `Unterminated string`). Use an nREPL client, or put the
+forms in a file and run it with `jank … run file.jank`.
+
+### Don't trust exit status alone
+
+jank AOT binaries can exit 0 after an uncaught exception, and a stray `)` at
+the end of a test file printed `Unexpected closing character` while the
+build carried on and the test still ran. `run-tests` therefore requires each
+test's success line. Read the build output, not just the result.
+
+## Environment
+
+### Libraries must be built with the devenv's compiler
+
+A `libdaisysp.so` built by the host's gcc (glibc 2.44) fails to load into Nix
+jank (glibc 2.42): `GLIBC_2.43 not found`. `scripts/env.sh` builds both
+`target/*.so` with the shell's `clang++`. Run everything inside
+`devenv shell`.
+
+### PortAudio from Nix can't find the host's PipeWire
+
+On Fedora, ALSA's default device goes through PipeWire. Nix's alsa-lib looks
+for the plugin in its own store path:
+
+```
+Cannot open shared library libasound_module_pcm_pipewire.so
+```
+
+PortAudio then finds no device, and `:auto` silently falls back to the
+`:null` driver (no sound). `devenv.nix` sets `ALSA_PLUGIN_DIR` to Nix
+PipeWire's plugin directory. Without a running PipeWire server (SSH, VMs) it
+fails with `Unanticipated host error` instead. Check the `driver:` line the
+demos print.

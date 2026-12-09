@@ -3,8 +3,9 @@
 A live-programmable synthesizer in [jank](https://jank-lang.org). Patches are
 jank data, turned into C++ that wires [DaisySP](https://github.com/electro-smith/DaisySP)
 blocks, compiled in-process with `cpp/raw` and swapped into the running audio
-callback. See [PLAN.md](PLAN.md), [TODO.md](TODO.md) and
-[docs/findings.md](docs/findings.md).
+callback. See [PLAN.md](PLAN.md), [TODO.md](TODO.md),
+[docs/findings.md](docs/findings.md) and [docs/gotchas.md](docs/gotchas.md)
+(read it before writing jank or generated C++ here).
 
 Status: M0. The engine runs, and so do runtime patch compiles (`./run demo`).
 There is no patch compiler or UI yet.
