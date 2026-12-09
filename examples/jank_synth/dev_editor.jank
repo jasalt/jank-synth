@@ -1,0 +1,10 @@
+(ns jank-synth.dev-editor
+  "./dev editor: the patch editor in JIT mode with an nREPL server."
+  (:require [jank-qt.core :as qt]
+            [jank-synth.editor :as editor]
+            [jank.nrepl.server.core :as nrepl]))
+
+(reset! qt/nrepl-start nrepl/background-main)
+
+(defn -main [& args]
+  (apply editor/-main args))

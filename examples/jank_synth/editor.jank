@@ -1,0 +1,25 @@
+(ns jank-synth.editor
+  "Patch editor.
+
+   ./run editor [preset]     AOT (default preset: init)
+   ./dev editor              JIT with nREPL
+
+   Driver from JSYNTH_DRIVER (default auto)."
+  (:require [jank-qt.core :as qt]
+            [jank-synth.core :as synth]
+            [jank-synth.engine :as e]
+            [jank-synth.presets :as presets]
+            [jank-synth.ui :as ui])
+  (:include "cstdlib"))
+
+(defn- env-driver []
+  (let [d (cpp/getenv "JSYNTH_DRIVER")]
+    (if (cpp/== d cpp/nullptr) :auto (keyword (str (cpp/std.string d))))))
+
+(defn -main [& args]
+  (println "driver:" (synth/start! {:driver (env-driver)}))
+  (e/set-gain! 0.5)
+  (synth/load-patch! (presets/load-preset (or (first args) "init")))
+  (try
+    (qt/run! ui/open! {:nrepl? true})
+    (finally (synth/stop!))))
