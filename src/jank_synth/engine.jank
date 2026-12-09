@@ -1,0 +1,139 @@
+(ns jank-synth.engine
+  "Control side of the audio engine (native/jank_synth/engine.hpp).
+
+   The audio thread runs only C++. This namespace starts and stops drivers,
+   compiles patch C++ in-process with cpp/raw, queues patches for a
+   crossfaded swap, writes parameter atomics and reads meters.
+
+   Drivers:
+     :portaudio  default output device
+     :null       a C++ thread that renders blocks at real-time pace, for
+                 machines without audio (CI, VMs)
+     :auto       :portaudio, falling back to :null
+   Offline rendering (render!) works only while stopped."
+  (:include "jank_synth/engine.hpp"))
+
+(defonce state (atom {:driver :none :patch nil :version 0}))
+
+(defn- ->long [x] (cpp/cast cpp/long x))
+(defn- ->int [x] (cpp/cast cpp/int x))
+(defn- ->double [x] (cpp/cast cpp/double (double x)))
+
+;; ---- drivers ----------------------------------------------------------------
+
+(defn running? [] (cpp/jsynth.running))
+
+(defn driver [] (keyword (str (cpp/jsynth.driver_name))))
+
+(defn error [] (str (cpp/jsynth.error)))
+
+(defn stop!
+  "Stop the driver. Safe to call when stopped."
+  []
+  (cpp/jsynth.stop)
+  (swap! state assoc :driver :none)
+  nil)
+
+(defn start!
+  "Start audio. Options: :driver (:auto, :portaudio or :null; default :auto),
+   :sample-rate (48000), :frames per block (256). Returns the driver used.
+   Throws ex-info if no driver could be started."
+  ([] (start! {}))
+  ([{:keys [driver sample-rate frames] :or {driver :auto sample-rate 48000 frames 256}}]
+   (when (running?) (stop!))
+   (let [sr (->double sample-rate)
+         n (->int frames)
+         ok? (case driver
+               :portaudio (cpp/jsynth.start_portaudio sr n)
+               :null (cpp/jsynth.start_null sr n)
+               :auto (or (cpp/jsynth.start_portaudio sr n)
+                         (cpp/jsynth.start_null sr n)))]
+     (when-not ok?
+       (throw (ex-info (str "jank-synth: could not start " (name driver) ": " (error))
+                       {:driver driver :error (error)})))
+     (let [d (jank-synth.engine/driver)]
+       (swap! state assoc :driver d)
+       d))))
+
+(defn sample-rate [] (cpp/jsynth.sample_rate))
+
+(defn set-sample-rate!
+  "Sample rate for offline rendering and patches loaded while stopped."
+  [sr]
+  (cpp/jsynth.set_sample_rate (->double sr)))
+
+;; ---- patches ----------------------------------------------------------------
+
+(defn patch-known? [name] (cpp/jsynth.has_patch (str name)))
+
+(defn compile-cpp!
+  "Compile C++ source in-process. The source must register its patch with
+   jsynth::register_patch from a static initialiser; it can't be referenced
+   from the same top-level form that declares it.
+
+   patch.hpp is prepended. An AOT binary's JIT has none of the build's -I
+   flags; `run` exports CPATH so the include resolves."
+  [src]
+  (eval (list 'cpp/raw (str "#include \"jank_synth/patch.hpp\"\n" src))))
+
+(defn load!
+  "Instantiate, init and queue the registered patch `name`. The audio thread
+   swaps it in at the next block with a crossfade."
+  [name]
+  (when-not (cpp/jsynth.load (str name))
+    (throw (ex-info (str "jank-synth: unknown patch " name) {:patch name})))
+  (swap! state assoc :patch name)
+  name)
+
+(defn next-name!
+  "A fresh C++ identifier for a patch: C++ names can't be redefined."
+  [prefix]
+  (str prefix "_v" (:version (swap! state update :version inc))))
+
+(defn collect!
+  "Free patches the audio thread has retired. Returns how many."
+  []
+  (cpp/jsynth.collect))
+
+;; ---- params and meters ------------------------------------------------------
+
+(defn set-param! [i v] (cpp/jsynth.set_param (->int i) (->double v)) v)
+(defn param [i] (cpp/jsynth.get_param (->int i)))
+(defn set-gain! [g] (cpp/jsynth.set_gain (->double g)) g)
+(defn set-fade-ms! [ms] (cpp/jsynth.set_fade_ms (->double ms)) ms)
+
+(defn stats []
+  {:driver (driver)
+   :sample-rate (sample-rate)
+   :blocks (cpp/jsynth.blocks)
+   :frames (cpp/jsynth.frames)
+   :xruns (cpp/jsynth.xruns)
+   :swaps (cpp/jsynth.swaps)
+   :max-block-us (/ (cpp/jsynth.max_block_ns) 1000.0)
+   :last-block-us (/ (cpp/jsynth.last_block_ns) 1000.0)})
+
+(defn reset-stats! [] (cpp/jsynth.reset_stats) nil)
+
+(defn scope
+  "The latest n output samples as a vector of doubles."
+  [n]
+  (let [k (cpp/jsynth.scope_snapshot (->int n))]
+    (mapv #(cpp/jsynth.scope_at (->int %)) (range k))))
+
+;; ---- offline ----------------------------------------------------------------
+
+(defn render!
+  "Render n samples on this thread (engine must be stopped). Returns a
+   summary; (offline-samples) has the data."
+  [n]
+  (when-not (cpp/jsynth.render_offline (->int n))
+    (throw (ex-info (str "jank-synth: " (error)) {:n n})))
+  {:n n
+   :peak (cpp/jsynth.offline_peak)
+   :rms (cpp/jsynth.offline_rms)
+   :finite? (cpp/jsynth.offline_finite)})
+
+(defn offline-samples
+  "Samples [from, to) of the last offline render."
+  [from to]
+  (mapv #(cpp/jsynth.offline_at (->int %)) (range from to)))
