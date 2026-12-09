@@ -1,0 +1,8 @@
+# Same nixpkgs revision as ../jank/flake.lock (and ../jank-qt): Qt, PortAudio,
+# DaisySP and jank then share one glibc, so jank's JIT loads them directly.
+inputs:
+  nixpkgs:
+    url: github:NixOS/nixpkgs/02f5696b0e6097e589076d886b317b83ff0437d7
+  jank:
+    # A checkout of https://github.com/jank-lang/jank next to this one.
+    url: git+file:../jank

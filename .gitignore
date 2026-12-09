@@ -1,0 +1,8 @@
+target/
+.nrepl-port
+.devenv/
+.devenv.flake.nix
+.direnv/
+devenv.local.nix
+.cpcache/
+nohup.out
