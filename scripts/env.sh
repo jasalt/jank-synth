@@ -1,0 +1,35 @@
+# Sourced by dev, build.sh, run-tests. Sets JANK and jank_flags.
+# Run inside `devenv shell` (see devenv.nix): jank, Qt, PortAudio and the
+# DaisySP library then share one glibc and the JIT loads them directly.
+if [[ -z ${JQT_NIX_ENV:-} ]]; then
+  echo "jank-synth: run inside 'devenv shell' (or 'devenv shell -- ./dev ...')" >&2
+  exit 1
+fi
+JANK=${JANK:-jank}
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+qt_src=${JANK_QT_SRC:-$root/../jank-qt/src}
+
+# target/libdaisysp.so: DaisySP's own CMake builds a static library; the JIT
+# needs a shared one. Rebuilt when any DaisySP source is newer.
+daisy=$root/vendor/DaisySP/Source
+daisy_incs=(-I "$daisy")
+for d in "$daisy"/*/; do daisy_incs+=(-I "${d%/}"); done
+lib=$root/target/libdaisysp.so
+if [[ ! -f $lib || -n $(find "$daisy" -newer "$lib" -name '*.cpp' -o -newer "$lib" -name '*.h' | head -1) ]]; then
+  [[ -f $daisy/daisysp.h ]] || { echo "jank-synth: run 'git submodule update --init vendor/DaisySP'" >&2; exit 1; }
+  mkdir -p "$root/target"
+  echo "building $lib" >&2
+  ${CXX:-clang++} -std=c++17 -O2 -fPIC -shared -w "${daisy_incs[@]}" \
+    $(find "$daisy" -name '*.cpp') -o "$lib"
+fi
+
+jank_flags=()
+for f in $(pkg-config --cflags --libs Qt6Widgets portaudio-2.0); do
+  case $f in
+    -I*|-D*|-L*) jank_flags+=("${f:0:2}" "${f:2}") ;;
+    -l*) jank_flags+=("$f") ;;
+  esac
+done
+jank_flags+=("${daisy_incs[@]}" -L "$root/target" -ldaisysp
+             -I "$root/src" -I "$root/native" -I "$qt_src")
+module_path=src:examples:test:$qt_src

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+name=${1:?usage: ./run <example>}; shift
+bin=target/$name
+if [[ ! -x $bin ]] || [[ -n $(find src native examples test -newer "$bin" -name '*.*' 2>/dev/null) ]]; then
+  ./build.sh "$name"
+fi
+[[ ${1:-} == --build-only ]] && exit 0
+exec "$bin" "$@"
