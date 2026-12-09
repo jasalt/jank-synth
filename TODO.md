@@ -34,7 +34,8 @@ Plan: [PLAN.md](PLAN.md). Findings: [docs/findings.md](docs/findings.md).
 - [x] libdaisysp.so in AOT (`./run`): needs `--runtime dynamic`, see findings
 - [x] memory growth per recompile (~49 KiB JIT, ~175 KiB AOT, linear;
       `./run recompile-bench`)
-- [ ] spike UI: dial for cutoff + scope
+- [x] spike UI: dial for cutoff + scope (`./run spike`, `./dev spike`,
+      `spike-test` renders it offscreen to `target/spike.png`)
 
 ## M1–M4
 

@@ -94,3 +94,25 @@ every 100 ms, recompiles every few seconds and fails on any xrun.
 - Null driver (VM), 180 s, a recompile every 5 s: 0 xruns, 36 swaps, worst
   block 336 µs of a 5.3 ms budget (256 frames at 48 kHz).
 - Real hardware: run `devenv shell -- ./run soak` on the host.
+
+## M0.6: spike UI
+
+`./run spike` / `./dev spike`: jank-qt window with a cutoff `QDial`,
+resonance and pitch sliders, a waveform combo box and a scope
+(`jank-qt.paint` polyline, 512 samples at ~30 fps, triggered on a rising zero
+crossing). Dial and sliders write param atomics. The combo box generates,
+compiles and swaps a new patch, ~10–12 ms per compile from the GUI thread,
+short enough not to stall the UI. `spike-test` drives it offscreen with the null
+driver and checks params, recompile, the painted trace and 0 xruns.
+
+Gotchas hit:
+
+- **Qt's `slots` macro** broke `engine.hpp` (a member named `slots`) in JIT
+  mode only, where jank-qt's headers were included first. Don't name C++
+  identifiers `signals`, `slots` or `emit` in headers that may share a TU
+  with Qt.
+- **Integer `/`**: `(/ i (dec n))` with integers truncated to 0, so every
+  scope point had x = 0 and the trace drew as a flat line. The test only
+  caught it once it checked the trace's vertical span, not just its pixel count.
+- `Math/pow` doesn't exist; use `(cpp/std.pow …)` with `cmath` included.
+- `slurp` of `/proc/self/statm` returns `""` (M0.4).
