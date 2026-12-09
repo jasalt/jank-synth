@@ -23,6 +23,16 @@ if [[ ! -f $lib || -n $(find "$daisy" -newer "$lib" -name '*.cpp' -o -newer "$li
     $(find "$daisy" -name '*.cpp') -o "$lib"
 fi
 
+# target/libjanksynth.so: the patch registry, shared by the AOT binary and
+# patches its runtime JIT compiles (native/jank_synth/registry.cpp).
+synth_lib=$root/target/libjanksynth.so
+synth_srcs=("$root"/native/jank_synth/*.cpp)
+if [[ ! -f $synth_lib || -n $(find "$root/native" -newer "$synth_lib" \( -name '*.cpp' -o -name '*.hpp' \) | head -1) ]]; then
+  echo "building $synth_lib" >&2
+  ${CXX:-clang++} -std=c++17 -O2 -fPIC -shared -I "$root/native" "${daisy_incs[@]}" \
+    "${synth_srcs[@]}" -o "$synth_lib"
+fi
+
 jank_flags=()
 for f in $(pkg-config --cflags --libs Qt6Widgets portaudio-2.0); do
   case $f in
@@ -30,6 +40,6 @@ for f in $(pkg-config --cflags --libs Qt6Widgets portaudio-2.0); do
     -l*) jank_flags+=("$f") ;;
   esac
 done
-jank_flags+=("${daisy_incs[@]}" -L "$root/target" -ldaisysp
+jank_flags+=("${daisy_incs[@]}" -L "$root/target" -ldaisysp -ljanksynth
              -I "$root/src" -I "$root/native" -I "$qt_src")
 module_path=src:examples:test:$qt_src

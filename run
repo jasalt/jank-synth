@@ -7,4 +7,7 @@ if [[ ! -x $bin ]] || [[ -n $(find src native examples test -newer "$bin" -name 
   ./build.sh "$name"
 fi
 [[ ${1:-} == --build-only ]] && exit 0
+# Live patch compiles (cpp/raw at runtime) in the binary's JIT get no -I
+# flags from the build; clang reads CPATH instead.
+export CPATH=$PWD/native:$PWD/vendor/DaisySP/Source${CPATH:+:$CPATH}
 exec "$bin" "$@"
