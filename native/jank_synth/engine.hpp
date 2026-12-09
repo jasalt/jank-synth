@@ -30,14 +30,14 @@ namespace jsynth
   struct retire_queue
   {
     static constexpr int size = 64;
-    patch *slots[size]{};
+    patch *items[size]{}; // not `slots`: Qt #defines it (Qt headers may come first)
     std::atomic<unsigned> head{ 0 }, tail{ 0 };
 
     bool push(patch *p) // audio thread
     {
       auto const h = head.load(std::memory_order_relaxed);
       if(h - tail.load(std::memory_order_acquire) == size) return false;
-      slots[h % size] = p;
+      items[h % size] = p;
       head.store(h + 1, std::memory_order_release);
       return true;
     }
@@ -46,7 +46,7 @@ namespace jsynth
     {
       auto const t = tail.load(std::memory_order_relaxed);
       if(t == head.load(std::memory_order_acquire)) return nullptr;
-      patch *p = slots[t % size];
+      patch *p = items[t % size];
       tail.store(t + 1, std::memory_order_release);
       return p;
     }
