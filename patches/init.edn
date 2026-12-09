@@ -1,0 +1,4 @@
+{:voice [:osc {:shape :saw}]
+ :chain [[:svf {:cutoff 1200 :res 0.2}]
+         [:adsr {:attack 0.005 :decay 0.2 :sustain 0.7 :release 0.3}]
+         [:limiter {}]]}

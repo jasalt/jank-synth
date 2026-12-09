@@ -1,0 +1,8 @@
+{:voice [[:osc {:shape :saw :level 0.4}]
+         [:osc {:shape :saw :detune 0.12 :level 0.4}]
+         [:osc {:shape :saw :detune -0.12 :level 0.4}]
+         [:osc {:shape :square :detune -12 :level 0.3 :id :sub}]]
+ :chain [[:svf {:cutoff 3000 :res 0.15}]
+         [:adsr {:attack 0.05 :decay 0.4 :sustain 0.8 :release 0.6}]
+         [:delay {:time 0.25 :feedback 0.3 :mix 0.2}]
+         [:limiter {:gain 0.8}]]}
