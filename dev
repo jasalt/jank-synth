@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# JIT mode with nREPL: ./dev [name] runs jank-synth.dev-<name>.
+# JIT mode with nREPL: ./dev [name] runs jank-synth.dev-<name> (default: spike).
 set -euo pipefail
 cd "$(dirname "$0")"
 source scripts/env.sh
-name=${1:-synth}
+name=${1:-spike}
 exec "$JANK" "${jank_flags[@]}" --module-path "$module_path" run-main "jank-synth.dev-$name"
