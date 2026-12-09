@@ -29,10 +29,11 @@ Plan: [PLAN.md](PLAN.md). Findings: [docs/findings.md](docs/findings.md).
 - [x] engine.hpp: PortAudio stream + null/offline driver, patch registry, swap
       (`native/jank_synth/`, `src/jank_synth/engine.jank`, `./run-tests`)
 - [ ] audio callback calling generated code, minutes without xruns
-      (null driver: 0 xruns over ~1 s with 5 live swaps; needs a long run
-      and a real sound card, this VM has none)
+      (null driver: 0 xruns over 180 s with 36 swaps; `./run soak` on the
+      host with PortAudio still to do)
 - [x] libdaisysp.so in AOT (`./run`): needs `--runtime dynamic`, see findings
-- [ ] memory growth per recompile
+- [x] memory growth per recompile (~49 KiB JIT, ~175 KiB AOT, linear;
+      `./run recompile-bench`)
 - [ ] spike UI: dial for cutoff + scope
 
 ## M1–M4

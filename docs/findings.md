@@ -64,3 +64,33 @@ Generated code registers with
 `./run demo` played through PortAudio's default device on the Fedora 44 host
 (PipeWire), from `devenv shell`. This needed `ALSA_PLUGIN_DIR` pointing at
 Nix's PipeWire ALSA plugin (set in `devenv.nix`).
+
+## M0.4: memory per recompile
+
+`./run recompile-bench [n]` compiles n distinct Oscillator→Svf patches at
+runtime into the running null driver. Patch objects are freed by `collect!`;
+growth is the JIT'd code and compiler state, which can't be unloaded.
+
+| Mode | Recompiles | RSS growth | Per recompile | compile+load |
+|---|---|---|---|---|
+| JIT (`run-main … -- 100`) | 100 | 5.0 MiB | ~49 KiB | ~14 ms |
+| AOT (`./run`) | 100 | 17.8 MiB | ~180 KiB | ~11 ms |
+| AOT (`./run`) | 500 | 85.7 MiB | ~175 KiB | ~18 ms |
+
+Growth is linear and doesn't level off. A session with 1000 structural edits
+costs ~50 MiB (JIT) to ~170 MiB (AOT). That's acceptable for live use;
+parameter changes don't compile and cost nothing. Not measured: why AOT costs
+~3.5× more per compile (the dynamic runtime's JIT may keep more per-module
+state).
+
+`slurp` returns `""` for `/proc/self/statm` (size 0), so the bench reads it
+in C++.
+
+## M0.5: xrun soak
+
+`./run soak [seconds] [recompile-every-s]` plays saw→SVF, sweeps the cutoff
+every 100 ms, recompiles every few seconds and fails on any xrun.
+
+- Null driver (VM), 180 s, a recompile every 5 s: 0 xruns, 36 swaps, worst
+  block 336 µs of a 5.3 ms budget (256 frames at 48 kHz).
+- Real hardware: run `devenv shell -- ./run soak` on the host.
