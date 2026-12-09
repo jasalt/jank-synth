@@ -1,0 +1,133 @@
+(ns jank-synth.core
+  "Patches as data, played live.
+
+     (synth/start!)
+     (synth/load-patch! {:voice [:osc {:shape :saw}]
+                         :chain [[:svf {:cutoff 800}] [:adsr {}] [:limiter {}]]})
+     (synth/note-on! 57)          ; A3
+     (synth/set! :svf :cutoff 2000)  ; live param: no recompile
+     (synth/note-off!)
+
+   load-patch! validates first (ex-info with :path on bad data; the old patch
+   keeps playing), then either just writes param values (same structure) or
+   generates C++, compiles it in-process and crossfades it in. A C++ compile
+   error also keeps the old patch, and the ex-info carries the source."
+  (:refer-clojure :exclude [set!])
+  (:require [jank-synth.compile :as c]
+            [jank-synth.engine :as e]
+            [jank-synth.nodes :as nodes]))
+
+;; :patch the data, :layout its slots, :structure, :name the C++ struct,
+;; :cache {[structure bank] name} of already compiled code.
+(defonce state (atom {:patch nil :layout nil :structure nil :name nil
+                      :cache {} :note 0 :compiles 0}))
+
+(defn start! ([] (e/start!)) ([opts] (e/start! opts)))
+(defn stop! [] (e/stop!))
+
+(defn- write-values! [lo]
+  (doseq [[slot v] (:values lo)] (e/set-param! slot v)))
+
+(defn- compile-source!
+  "Compile src; on failure throw ex-info with the source attached."
+  [name src]
+  (let [ok (try (e/compile-cpp! src) true
+                (catch cpp/jank.runtime.object_ref _ false)
+                (catch cpp/std.exception _ false)
+                (catch cpp/jank.error_ref _ false))]
+    (when-not (and ok (e/patch-known? name))
+      (throw (ex-info (str "jank-synth: C++ compile failed for " name
+                           " (compiler output is on stderr); old patch kept")
+                      {:name name :source src :phase :compile})))))
+
+(defn load-patch!
+  "Validate, compile if the structure changed, and swap patch in. Returns
+   {:name :recompiled? :ms}."
+  [patch]
+  (let [t0 (#'clojure.core/current-time)
+        nodes (c/validate patch)
+        structure (c/structure nodes)
+        cur @state]
+    (if (= structure (:structure cur))
+      ;; Same code: write the new values into the current bank.
+      (let [lo (c/layout nodes (:bank (:layout cur)))]
+        (write-values! lo)
+        (swap! state assoc :patch patch :layout lo)
+        {:name (:name cur) :recompiled? false
+         :ms (/ (- (#'clojure.core/current-time) t0) 1000000.0)})
+      ;; New code in the other bank, so the fading-out patch keeps its values.
+      (let [bank (if (= 0 (:bank (:layout cur))) 1 0)
+            cached (get (:cache cur) [structure bank])
+            name (or cached (e/next-name! "patch"))
+            lo (c/layout nodes bank)
+            compiled? (nil? cached)]
+        (when compiled?
+          (compile-source! name (c/generate name lo)))
+        (write-values! lo)
+        (e/load! name)
+        (swap! state (fn [s] (-> s
+                                 (assoc :patch patch :layout lo :structure structure :name name)
+                                 (assoc-in [:cache [structure bank]] name)
+                                 (update :compiles + (if compiled? 1 0)))))
+        {:name name :recompiled? compiled?
+         :ms (/ (- (#'clojure.core/current-time) t0) 1000000.0)}))))
+
+(defn patch [] (:patch @state))
+
+(defn source
+  "The C++ that load-patch! would generate for patch (or the current one)."
+  ([] (source (patch)))
+  ([p] (:source (c/compile-patch p "preview" 0))))
+
+(defn- node-path
+  "[section index] of node id in the current patch."
+  [id]
+  (let [n (first (filter #(= id (:id %)) (:nodes (:layout @state))))]
+    (when-not n (throw (ex-info (str "jank-synth: no node " id " in the current patch")
+                                {:id id :nodes (mapv :id (:nodes (:layout @state)))})))
+    (:path n)))
+
+(defn set!
+  "Set param k of node id. Live params write the atomic (no recompile);
+   static params (like :shape) reload the patch. Returns the value."
+  [id k v]
+  (let [[section i] (node-path id)
+        p (:patch @state)
+        ;; :voice may be a single node; normalise to a vector to update it.
+        p (if (and (= :voice section) (keyword? (first (:voice p))))
+            (update p :voice vector) p)
+        p (assoc-in p [section i 1 k] v)
+        slot (get-in @state [:layout :slots [id k]])]
+    (if slot
+      (do (c/validate p)            ; range check before touching the engine
+          (e/set-param! slot v)
+          (swap! state #(-> % (assoc :patch p) (assoc-in [:layout :values slot] v))))
+      (load-patch! p))
+    v))
+
+(defn get-param [id k]
+  (let [slot (get-in @state [:layout :slots [id k]])]
+    (if slot (e/param slot) (get-in (first (filter #(= id (:id %)) (:nodes (:layout @state)))) [:values k]))))
+
+;; ---- notes ------------------------------------------------------------------
+
+(defn midi->hz [n] (* 440.0 (cpp/std.pow 2.0 (cpp/cast cpp/double (/ (- n 69) 12.0)))))
+
+(defn note-on!
+  "Play MIDI note n (monophonic, retriggers the envelope). vel 0..1."
+  ([n] (note-on! n 1.0))
+  ([n vel]
+   (e/set-param! (:pitch c/reserved) (midi->hz n))
+   (e/set-param! (:velocity c/reserved) vel)
+   (e/set-param! (:gate c/reserved) 1)
+   (e/set-param! (:note c/reserved) (:note (swap! state update :note inc)))
+   n))
+
+(defn note-off! []
+  (e/set-param! (:gate c/reserved) 0)
+  nil)
+
+(defn catalogue
+  "Node types with their docs and params, for the REPL."
+  []
+  (into (sorted-map) (for [[k v] nodes/catalogue] [k (select-keys v [:doc :role :params])])))
