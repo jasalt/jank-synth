@@ -22,6 +22,10 @@
 (defonce state (atom {:patch nil :layout nil :structure nil :name nil
                       :cache {} :note 0 :compiles 0}))
 
+;; Undo: past patches (newest last) and undone ones for redo.
+(defonce history (atom {:undo [] :redo []}))
+(def max-history 100)
+
 (defn start! ([] (e/start!)) ([opts] (e/start! opts)))
 (defn stop! [] (e/stop!))
 
@@ -40,7 +44,7 @@
                            " (compiler output is on stderr); old patch kept")
                       {:name name :source src :phase :compile})))))
 
-(defn load-patch!
+(defn- swap-in!
   "Validate, compile if the structure changed, and swap patch in. Returns
    {:name :recompiled? :ms}."
   [patch]
@@ -72,6 +76,43 @@
         {:name name :recompiled? compiled?
          :ms (/ (- (#'clojure.core/current-time) t0) 1000000.0)}))))
 
+(defn- remember!
+  "Push old onto the undo stack. Edits with the same non-nil `key` in a row
+   (dragging one dial) coalesce into a single undo step."
+  ([old] (remember! old nil))
+  ([old key]
+   (when (and old (not= old (:patch @state)))
+     (swap! history (fn [{:keys [undo last-key]}]
+                      (if (and key (= key last-key))
+                        {:undo undo :redo [] :last-key key}
+                        {:undo (vec (take-last max-history (conj undo old))) :redo [] :last-key key}))))))
+
+(defn load-patch!
+  "Validate, compile if the structure changed, and swap patch in; the
+   previous patch goes on the undo stack. Returns {:name :recompiled? :ms}.
+   On any error the old patch keeps playing and history is unchanged."
+  [patch]
+  (let [old (:patch @state)
+        r (swap-in! patch)]
+    (remember! old)
+    r))
+
+(defn undo!
+  "Go back to the previous patch. Returns it, or nil if there's none."
+  []
+  (when-let [prev (peek (:undo @history))]
+    (let [cur (:patch @state)]
+      (swap-in! prev)
+      (swap! history (fn [{:keys [undo redo]}] {:undo (pop undo) :redo (conj redo cur) :last-key nil}))
+      prev)))
+
+(defn redo! []
+  (when-let [nxt (peek (:redo @history))]
+    (let [cur (:patch @state)]
+      (swap-in! nxt)
+      (swap! history (fn [{:keys [undo redo]}] {:undo (conj undo cur) :redo (pop redo) :last-key nil}))
+      nxt)))
+
 (defn patch [] (:patch @state))
 
 (defn source
@@ -99,9 +140,11 @@
         p (assoc-in p [section i 1 k] v)
         slot (get-in @state [:layout :slots [id k]])]
     (if slot
-      (do (c/validate p)            ; range check before touching the engine
-          (e/set-param! slot v)
-          (swap! state #(-> % (assoc :patch p) (assoc-in [:layout :values slot] v))))
+      (let [old (:patch @state)]
+        (c/validate p)              ; range check before touching the engine
+        (e/set-param! slot v)
+        (swap! state #(-> % (assoc :patch p) (assoc-in [:layout :values slot] v)))
+        (remember! old [id k]))
       (load-patch! p))
     v))
 
