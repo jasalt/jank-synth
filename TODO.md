@@ -1,0 +1,37 @@
+# jank-synth: TODO
+
+Project name: **jank-synth** (namespaces `jank-synth.*`, files `src/jank_synth/`).
+Plan: [PLAN.md](PLAN.md). Findings: [docs/findings.md](docs/findings.md).
+
+## Guidelines
+
+- Clojure-idiomatic, REPL-friendly code: patches and node specs are plain
+  data, pure functions transform them, side effects live in a few `!` fns,
+  state in `defonce` atoms, handlers passed as vars (`#'view`) so
+  redefinition takes effect live.
+- Showcase jank C++ interop: generated C++ compiled in-process with
+  `cpp/raw`, DaisySP called directly, jank-qt UI on top.
+- Mix performance and interactivity: the audio thread runs only compiled
+  C++; everything else (patches, UI, nodes) is editable from the REPL while
+  sound plays.
+- Atomic commits, one concern each.
+
+## Environment
+
+- [x] devenv like ../jank-qt (`devenv.nix`, `devenv.yaml`, same nixpkgs pin
+      and `../jank` input) plus PortAudio and clang
+- [x] `scripts/env.sh`, `dev`, `build.sh`, `run`; builds `target/libdaisysp.so`
+- [x] DaisySP submodule in `vendor/DaisySP` (LGPL submodule not initialised)
+
+## M0: spike
+
+- [x] `cpp/raw` timing for a generated DaisySP patch (~30 ms, see findings)
+- [ ] engine.hpp: PortAudio stream + null/offline driver, patch registry, swap
+- [ ] audio callback calling generated code, minutes without xruns
+- [ ] libdaisysp.so in AOT (`./run`)
+- [ ] memory growth per recompile
+- [ ] spike UI: dial for cutoff + scope
+
+## M1–M4
+
+See PLAN.md milestones; items are added here as they start.
