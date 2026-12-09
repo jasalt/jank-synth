@@ -8,11 +8,18 @@
             [jank-synth.engine :as e]
             [jank-synth.presets :as presets]
             [jank-synth.ui :as ui])
-  (:include "jank_qt/native.hpp" "QPixmap" "QAbstractButton"))
+  (:include "jank_qt/native.hpp" "QPixmap" "QAbstractButton" "QKeyEvent" "QApplication"))
 
 (cpp/raw "namespace jsynth_editor_test {
 inline void click(long long id) {
   if(auto *b = qobject_cast<QAbstractButton *>(jqt::object(id))) b->click();
+}
+// A real key press/release to widget id (focused first), as Qt routes it.
+inline void key(long long id, int key, char const *text, bool press) {
+  auto *w = jqt::widget(id);
+  w->setFocus();
+  QKeyEvent e{ press ? QEvent::KeyPress : QEvent::KeyRelease, key, Qt::NoModifier, QString::fromUtf8(text) };
+  QApplication::sendEvent(w, &e);
 }
 inline bool save(long long id, char const *path) {
   return jqt::widget(id)->grab().save(QString::fromUtf8(path));
@@ -97,6 +104,17 @@ inline bool save(long long id, char const *path) {
                (ui/key-event! {:type :key-press :text "x"})
                (ui/key-event! {:type :key-press :text "k"})
                (check "X then K plays C6" (near? (e/param 0) 1046.5 0.2)))
+          ;; Real key events: a focused slider passes letters up to the
+          ;; window (plays); the name box keeps them (types).
+          #(do (synth/note-off!)
+               (cpp/jsynth_editor_test.key (cpp/cast cpp/long (find "param-svf-res")) (cpp/cast cpp/int 0x53) "s" true)
+               (check "key on focused slider plays" (= 1.0 (e/param 1)))
+               (cpp/jsynth_editor_test.key (cpp/cast cpp/long (find "param-svf-res")) (cpp/cast cpp/int 0x53) "s" false)
+               (check "release on slider" (= 0.0 (e/param 1)))
+               (qt/set! (find "preset-name") :text "")
+               (cpp/jsynth_editor_test.key (cpp/cast cpp/long (find "preset-name")) (cpp/cast cpp/int 0x53) "s" true)
+               (check "key in name box doesn't play" (= 0.0 (e/param 1)))
+               (check "key in name box types" (= "s" (qt/get (find "preset-name") :text))))
           ;; Load a preset.
           #(do (qt/set! (find "presets") :current-text "acid")
                (click! (find "load")))

@@ -62,8 +62,9 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
       coalesced slider drags
 - [x] tests: `presets-test`, `editor-test` (offscreen, `target/editor.png`)
 - [ ] spectrum view
-- [ ] focus: typing in the preset name box also plays notes (the event
-      filter is on the window)
+- [x] keys typed into the preset name box don't play notes: Qt delivers
+      them to the focused line edit, which accepts them (checked with real
+      key events in `editor-test`)
 
 ## M3–M4
 

@@ -279,7 +279,8 @@
     (qt/on! redo :clicked (fn [] (report! synth/redo!)))
     (qt/on! add :clicked (fn [] (edit! #(add-node % (keyword (qt/get types :current-text))))))
     (qt/on! show-src :toggled (fn [on] (qt/set! source :visible on)))
-    ;; Keys anywhere in the window play notes, except while typing a name.
+    ;; Keys anywhere in the window play notes. Text fields accept letter keys
+    ;; so those never propagate here; sliders and buttons ignore them, so they do.
     (doseq [ev [:key-press :key-release]]
       (qt/on-event! win ev #(key-event! %)))
     (qt/on! timer :timeout
