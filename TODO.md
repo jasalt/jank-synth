@@ -26,9 +26,12 @@ Plan: [PLAN.md](PLAN.md). Findings: [docs/findings.md](docs/findings.md).
 ## M0: spike
 
 - [x] `cpp/raw` timing for a generated DaisySP patch (~30 ms, see findings)
-- [ ] engine.hpp: PortAudio stream + null/offline driver, patch registry, swap
+- [x] engine.hpp: PortAudio stream + null/offline driver, patch registry, swap
+      (`native/jank_synth/`, `src/jank_synth/engine.jank`, `./run-tests`)
 - [ ] audio callback calling generated code, minutes without xruns
-- [ ] libdaisysp.so in AOT (`./run`)
+      (null driver: 0 xruns over ~1 s with 5 live swaps; needs a long run
+      and a real sound card, this VM has none)
+- [x] libdaisysp.so in AOT (`./run`): needs `--runtime dynamic`, see findings
 - [ ] memory growth per recompile
 - [ ] spike UI: dial for cutoff + scope
 
