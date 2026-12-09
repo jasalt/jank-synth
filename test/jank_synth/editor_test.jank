@@ -1,0 +1,116 @@
+(ns jank-synth.editor-test
+  "Patch editor, offscreen with the null driver: panels follow the patch,
+   sliders write live params without recompiling, static buttons recompile,
+   add/move/remove edit the patch, the keyboard plays notes, presets load,
+   undo works, and errors show. Screenshot to target/editor.png."
+  (:require [jank-qt.core :as qt]
+            [jank-synth.core :as synth]
+            [jank-synth.engine :as e]
+            [jank-synth.presets :as presets]
+            [jank-synth.ui :as ui])
+  (:include "jank_qt/native.hpp" "QPixmap" "QAbstractButton"))
+
+(cpp/raw "namespace jsynth_editor_test {
+inline void click(long long id) {
+  if(auto *b = qobject_cast<QAbstractButton *>(jqt::object(id))) b->click();
+}
+inline bool save(long long id, char const *path) {
+  return jqt::widget(id)->grab().save(QString::fromUtf8(path));
+} }")
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+(defn- near? [a b eps] (< (abs (- a b)) eps))
+
+(defn- steps [ms & fs]
+  (if (empty? fs)
+    (qt/stop!)
+    (qt/later! ms (fn []
+                    (try ((first fs))
+                         (catch cpp/jank.runtime.object_ref ex
+                           (swap! failures conj (str "step threw: " (or (ex-message ex) (pr-str ex))))))
+                    (apply steps ms (rest fs))))))
+
+(defn- click! [id]
+  (if id
+    (qt/gui #(cpp/jsynth_editor_test.click (cpp/cast cpp/long id)))
+    (swap! failures conj "click! on a missing widget")))
+
+(defn -main [& _]
+  (synth/start! {:driver :null})
+  (e/set-gain! 0.5)
+  (synth/load-patch! (presets/load-preset "init"))
+  (let [swaps (atom 0)
+        win (atom nil)
+        find (fn [nm] (qt/find @win nm))]
+    (qt/run!
+      (fn []
+        (reset! win (ui/open!))
+        (steps 250
+          #(do (check "panel per node"
+                      (every? find ["node-osc" "node-svf" "node-adsr" "node-limiter"]))
+               (reset! swaps (:swaps (e/stats))))
+          ;; Slider -> live param, no recompile.
+          #(let [s (find "param-svf-cutoff")]
+             (check "cutoff slider" s)
+             (when s
+               (check "slider reflects patch (1200 Hz)"
+                      (= (ui/->slider {:min 20 :max 16000} 1200) (qt/get s :value)))
+               (qt/set! s :value 1000)
+               (check "slider max -> 16 kHz" (near? (synth/get-param :svf :cutoff) 16000 1))
+               (check "no recompile" (= @swaps (:swaps (e/stats))))))
+          #(check "patch data follows slider" (near? (get-in (synth/patch) [:chain 0 1 :cutoff]) 16000 1))
+          ;; Static param button -> recompile.
+          #(let [b (find "param-osc-shape-square")]
+             (check "shape buttons" b)
+             (when b (click! b)))
+          #(do (check "shape recompiled" (= (inc @swaps) (:swaps (e/stats))))
+               (check "patch shape" (= :square (get-in (synth/patch) [:voice 0 1 :shape])))
+               (check "button checked" (qt/get (find "param-osc-shape-square") :checked))
+               (check "other unchecked" (not (qt/get (find "param-osc-shape-saw") :checked))))
+          ;; Add a node.
+          #(do (qt/set! (find "add-type") :current-text "overdrive")
+               (click! (find "add")))
+          #(do (check "overdrive added before limiter"
+                      (= [:svf :adsr :overdrive :limiter] (mapv first (:chain (synth/patch)))))
+               (check "overdrive panel" (find "node-overdrive")))
+          ;; Move and remove.
+          #(click! (find "up-overdrive"))
+          #(do (check "moved up" (= [:svf :overdrive :adsr :limiter] (mapv first (:chain (synth/patch)))))
+               (click! (find "remove-overdrive")))
+          #(do (check "removed" (= [:svf :adsr :limiter] (mapv first (:chain (synth/patch)))))
+               (check "panel gone" (nil? (find "node-overdrive"))))
+          ;; Undo the removal.
+          #(click! (find "undo"))
+          #(check "undo restores" (= [:svf :overdrive :adsr :limiter] (mapv first (:chain (synth/patch)))))
+          ;; Invalid edit (limiter before svf) shows an error, keeps the patch.
+          #(let [p (synth/patch)]
+             (click! (find "up-limiter"))
+             (check "invalid move kept patch" (= p (synth/patch))))
+          #(check "error shown" (and (qt/get (find "error") :visible)
+                                     (re-find #"last" (qt/get (find "error") :text))))
+          ;; Keyboard.
+          #(do (ui/key-event! {:type :key-press :text "a"})
+               (check "A plays C4" (and (near? (e/param 0) 261.63 0.1) (= 1.0 (e/param 1)))))
+          #(do (ui/key-event! {:type :key-release :text "a"})
+               (check "release gates off" (= 0.0 (e/param 1)))
+               (ui/key-event! {:type :key-press :text "x"})
+               (ui/key-event! {:type :key-press :text "k"})
+               (check "X then K plays C6" (near? (e/param 0) 1046.5 0.2)))
+          ;; Load a preset.
+          #(do (qt/set! (find "presets") :current-text "acid")
+               (click! (find "load")))
+          #(do (check "acid loaded" (= (presets/load-preset "acid") (synth/patch)))
+               (check "ladder panel" (find "node-ladder"))
+               (check "error cleared" (not (qt/get (find "error") :visible))))
+          ;; C++ view.
+          #(qt/set! (find "show-source") :checked true)
+          #(check "source shown" (re-find #"LadderFilter" (str (qt/get (find "source") :plain-text))))
+          #(check "screenshot" (cpp/jsynth_editor_test.save (cpp/cast cpp/long @win) "target/editor.png"))
+          #(check "no xruns" (zero? (:xruns (e/stats)))))))
+      {:on-error :quit})
+  (synth/stop!)
+  (if (empty? @failures)
+    (println "editor panels, params, edits, keyboard and presets passed")
+    (do (doseq [f @failures] (println "FAILED:" f))
+        (cpp/exit 1))))
