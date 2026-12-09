@@ -9,7 +9,9 @@ UI, parameters) can be edited from the REPL while sound plays. The UI is built
 with **[jank-qt](https://github.com/jasalt/jank-qt)**, Qt 6 Widgets bindings
 for jank.
 
-![spike UI: scope, cutoff dial, resonance/pitch sliders, waveform selector](docs/spike.png)
+
+[Screencast_20261210_001618.webm](https://github.com/user-attachments/assets/9caf0b98-aec0-49f5-a76c-456b8e0e3931)
+
 
 **Status: early prototype (milestone M0 of [PLAN.md](PLAN.md)).** The audio
 engine, live recompiles and a spike UI work and are tested on Fedora 44 with
@@ -49,6 +51,8 @@ If you cloned without `--recurse-submodules`, run
 `git submodule update --init vendor/DaisySP`.
 
 ## Run the UI demo
+
+![spike UI: scope, cutoff dial, resonance/pitch sliders, waveform selector](docs/spike.png)
 
 From the `jank-synth` directory, in your desktop session (it needs a display
 and a PipeWire server):
