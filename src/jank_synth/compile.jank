@@ -117,11 +117,11 @@
         live (for [n nodes, k (nodes/live-params (:type n))] [(:id n) k])
         _ (when (> (count live) bank-size)
             (fail (str "too many live params: " (count live) " > " bank-size) {:count (count live)}))
-        slots (zipmap live (map #(+ (bank-base bank) %) (range)))]
+        slot-map (zipmap live (map #(+ (bank-base bank) %) (range)))]
     {:nodes nodes
      :bank bank
-     :slots slots
-     :values (into {} (for [[[id k] slot] slots]
+     :slots slot-map
+     :values (into {} (for [[[id k] slot] slot-map]
                         [slot (get-in (first (filter #(= id (:id %)) nodes)) [:values k])]))}))
 
 (defn structure
@@ -144,24 +144,26 @@
 (defn- param-exprs
   "{param-name cpp-expr} for one node: p[slot] for :live, the :values entry
    for :static."
-  [{:keys [type id values]} slots]
+  [{:keys [type id values]} slot-map]
   (into {} (for [k (nodes/param-keys type)
                  :let [p (get-in nodes/catalogue [type :params k])]]
              [(name k) (if (= :live (:kind p))
-                         (str "p[" (get slots [id k]) "]")
+                         (str "p[" (get slot-map [id k]) "]")
                          (get (:values p) (get values k)))])))
 
 (def ^:private globals
   {"sr" "sr_" "pitch" "pitch" "gate" "gate" "trig" "trig" "vel" "vel"})
 
-(defn- node-env [n slots]
-  (merge globals {"m" (:member n)} (param-exprs n slots)))
+(defn- node-env [n slot-map]
+  (merge globals {"m" (:member n)} (param-exprs n slot-map)))
 
 (defn generate
   "C++ source for layout lo as struct `name`, registered under `name`."
   [name lo]
-  (let [{:keys [nodes slots]} lo
-        envs (into {} (map (fn [n] [(:id n) (node-env n slots)]) nodes))
+  ;; Not `slots`: a local of that name breaks codegen once Qt's `slots`
+  ;; macro is loaded (docs/gotchas.md).
+  (let [{nodes :nodes slot-map :slots} lo
+        envs (into {} (map (fn [n] [(:id n) (node-env n slot-map)]) nodes))
         spec #(nodes/node (:type %))
         env #(get envs (:id %))
         voice (filter #(= :voice (:section %)) nodes)

@@ -61,8 +61,15 @@ engine.hpp:33:17: error: structured binding declaration not permitted in this co
 ```
 
 Qt `#define`s `signals`, `slots` and `emit`. Don't use those names in any
-header that may share a translation unit with Qt (jank-qt has the same issue
-for captured locals).
+header that may share a translation unit with Qt.
+
+The same goes for **jank locals** in any namespace loaded into a process
+that also loads Qt. jank turns closure captures into C++ struct members, so
+`(let [{:keys [slots]} lo] (map (fn [n] … slots …) …))` in `compile.jank`
+worked in the patch-compiler test but failed in the editor test with
+`ISO C++11 does not allow access declarations` on
+`struct …_ctx{jank::runtime::object_ref slots;`. Name such locals
+something else (`slot-map`).
 
 ### A namespace using `jank-qt.native/with` must include its header
 
