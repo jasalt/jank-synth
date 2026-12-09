@@ -1,0 +1,98 @@
+(ns jank-synth.presets
+  "Patches as EDN files in patches/ (name.edn), plus undo history.
+
+   jank has no clojure.edn; read-string is used on data files only, and its
+   errors (jank.error_ref, which carries no message) become ex-info."
+  (:require [clojure.string :as str]
+            [jank-synth.compile :as c])
+  (:include "filesystem" "string"))
+
+;; file-seq is unported in jank ("TODO: port file-seq"); list in C++.
+(cpp/raw "namespace jsynth::presets {
+  inline std::string listing;
+  // Newline-separated file names in dir; empty if it doesn't exist.
+  inline char const *list(char const *dir) {
+    listing.clear();
+    std::error_code ec;
+    for(auto const &e : std::filesystem::directory_iterator(dir, ec))
+      if(e.is_regular_file(ec)) { listing += e.path().filename().string(); listing += '\\n'; }
+    return listing.c_str();
+  }
+  inline bool remove(char const *path) {
+    std::error_code ec;
+    return std::filesystem::remove(path, ec);
+  }
+  inline void ensure_dir(char const *dir) {
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+  }
+}")
+
+(def dir "patches")
+
+(defn- path [name] (str dir "/" name ".edn"))
+
+(defn- name-ok? [name] (boolean (re-matches #"[A-Za-z0-9_-]+" (str name))))
+
+(defn- check-name! [name]
+  (when-not (name-ok? name)
+    (throw (ex-info (str "jank-synth: preset name must be letters, digits, - or _, got " (pr-str name))
+                    {:name name}))))
+
+(defn parse
+  "EDN string -> validated patch. Throws ex-info."
+  [s source]
+  (let [v (try (read-string s)
+               (catch cpp/jank.runtime.object_ref e
+                 (throw (ex-info (str "jank-synth: can't read " source ": " (ex-message e)) {:source source})))
+               (catch cpp/std.exception e
+                 (throw (ex-info (str "jank-synth: can't read " source ": " (cpp/.what e)) {:source source})))
+               (catch cpp/jank.error_ref _
+                 (throw (ex-info (str "jank-synth: can't read " source ": not valid EDN") {:source source}))))]
+    (c/validate v)
+    v))
+
+(defn load-preset
+  "Read and validate patches/<name>.edn."
+  [name]
+  (check-name! name)
+  (let [s (try (slurp (path name))
+               (catch cpp/std.exception _
+                 (throw (ex-info (str "jank-synth: no preset " name) {:name name :path (path name)}))))]
+    (parse s (path name))))
+
+(defn- render-edn
+  "A patch as EDN, one node per line."
+  [patch]
+  (let [nodes (fn [k] (let [v (get patch k)]
+                        (if (keyword? (first v)) [(pr-str v)] (map pr-str v))))
+        voice (nodes :voice)
+        chain (nodes :chain)
+        block (fn [k lines single?]
+                (if single?
+                  (str k " " (first lines))
+                  (str k " [" (str/join (str "\n" (apply str (repeat (+ 3 (count (str k))) " "))) lines) "]")))]
+    (str "{" (block ":voice" voice (keyword? (first (:voice patch))))
+         (when (seq (:chain patch)) (str "\n " (block ":chain" chain false)))
+         "}\n")))
+
+(defn save-preset!
+  "Validate and write patch to patches/<name>.edn. Returns the path."
+  [name patch]
+  (check-name! name)
+  (c/validate patch)
+  (cpp/jsynth.presets.ensure_dir dir)
+  (spit (path name) (render-edn patch))
+  (path name))
+
+(defn list-presets
+  "Preset names in patches/, sorted."
+  []
+  (sort (keep #(second (re-matches #"([A-Za-z0-9_-]+)\.edn" %))
+              (str/split-lines (str (cpp/jsynth.presets.list dir))))))
+
+(defn delete-preset!
+  "Delete patches/<name>.edn. Returns true if it existed."
+  [name]
+  (check-name! name)
+  (cpp/jsynth.presets.remove (path name)))
