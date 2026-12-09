@@ -1,0 +1,92 @@
+(ns jank-synth.spike-test
+  "Spike UI, offscreen with the null driver: controls write params, the
+   waveform combo recompiles and swaps, the scope paints the signal, and a
+   screenshot goes to target/spike.png."
+  (:require [jank-qt.core :as qt]
+            [jank-synth.engine :as e]
+            [jank-synth.spike :as spike])
+  (:include "jank_qt/native.hpp" "QImage" "QPixmap"))
+
+(cpp/raw "namespace jsynth_spike_test {
+inline bool save(long long id, char const *path) {
+  return jqt::widget(id)->grab().save(QString::fromUtf8(path));
+}
+inline bool trace(QColor c) {
+  return c.green() > 150 && c.red() < 160 && c.blue() < 200 && c.green() > c.red() + 40;
+}
+// Pixels in the scope trace colour (#5ee0a0).
+inline long long trace_pixels(long long id) {
+  QImage img = jqt::widget(id)->grab().toImage();
+  long long n = 0;
+  for(int y = 0; y < img.height(); ++y)
+    for(int x = 0; x < img.width(); ++x) if(trace(img.pixelColor(x, y))) ++n;
+  return n;
+}
+// Rows spanned by the trace: a flat line spans ~2, a waveform many.
+inline int trace_height(long long id) {
+  QImage img = jqt::widget(id)->grab().toImage();
+  int top = img.height(), bottom = -1;
+  for(int y = 0; y < img.height(); ++y)
+    for(int x = 0; x < img.width(); ++x)
+      if(trace(img.pixelColor(x, y))) { top = std::min(top, y); bottom = std::max(bottom, y); }
+  return bottom < 0 ? 0 : bottom - top + 1;
+} }")
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+(defn- near? [a b eps] (< (abs (- a b)) eps))
+
+(defn- steps
+  "Run fs on the GUI thread, ms apart, then stop Qt."
+  [ms & fs]
+  (if (empty? fs)
+    (qt/stop!)
+    (qt/later! ms (fn []
+                    (try ((first fs))
+                         (catch cpp/jank.runtime.object_ref ex
+                           (swap! failures conj (str "step threw: " (or (ex-message ex) (pr-str ex))))))
+                    (apply steps ms (rest fs))))))
+
+(defn -main [& _]
+  (e/start! {:driver :null})
+  (e/set-gain! 0.5)
+  (spike/recompile!)
+  (let [swaps0 (atom 0)]
+    (qt/run!
+      (fn []
+        (let [win (spike/ui)
+              find (fn [n] (qt/find win n))]
+          (steps 300
+            #(do (check "starts with one patch" (= 1 (:swaps (e/stats))))
+                 (reset! swaps0 (:swaps (e/stats))))
+            ;; Controls -> params (atomics, no recompile).
+            #(let [dial (find "cutoff")]
+               (check "dial found" dial)
+               (when dial
+                 (qt/set! dial :value 1000)
+                 (check "dial max = 12 kHz" (near? (e/param 2) 12000 1))
+                 (qt/set! dial :value 0)
+                 (check "dial min = 40 Hz" (near? (e/param 2) 40 0.5))
+                 (qt/set! dial :value 700))
+               (check "no recompile for params" (= @swaps0 (:swaps (e/stats)))))
+            ;; Waveform change -> recompile + swap.
+            #(let [combo (find "waveform")]
+               (check "combo found" combo)
+               (when combo (qt/set! combo :current-text "square")))
+            #(do (check "waveform recompiled" (= (inc @swaps0) (:swaps (e/stats))))
+                 (check "compile time recorded" (number? (:compile-ms @spike/ui-state))))
+            ;; Scope shows the signal.
+            #(let [scope (find "scope")]
+               (check "scope has samples" (= 512 (count (:scope @spike/ui-state))))
+               (check "scope non-silent" (some (fn [x] (> (abs x) 0.01)) (:scope @spike/ui-state)))
+               (check "trace painted" (> (cpp/jsynth_spike_test.trace_pixels (cpp/cast cpp/long scope)) 200))
+               ;; Catches a flat line (e.g. all x = 0 from integer division).
+               (check "trace spans the scope" (> (cpp/jsynth_spike_test.trace_height (cpp/cast cpp/long scope)) 40))
+               (check "screenshot saved" (cpp/jsynth_spike_test.save (cpp/cast cpp/long win) "target/spike.png")))
+            #(check "no xruns" (zero? (:xruns (e/stats)))))))
+      {:on-error :quit}))
+  (e/stop!)
+  (if (empty? @failures)
+    (println "spike UI controls, recompile and scope passed")
+    (do (println "FAILED:" (pr-str @failures))
+        (cpp/exit 1))))
