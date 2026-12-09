@@ -1,0 +1,86 @@
+(ns jank-synth.presets-test
+  "Presets (EDN files) and undo/redo."
+  (:require [jank-synth.core :as synth]
+            [jank-synth.engine :as e]
+            [jank-synth.presets :as presets]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- error-of [f]
+  (try (f) nil
+       (catch cpp/jank.runtime.object_ref ex [(ex-message ex) (ex-data ex)])))
+
+(defn- preset-tests []
+  (let [names (presets/list-presets)]
+    (check (str "shipped presets listed: " (pr-str names))
+           (every? (set names) ["acid" "init" "supersaw" "wind"]))
+    ;; Every shipped preset validates, compiles and renders.
+    (e/set-sample-rate! 48000)
+    (e/set-gain! 1.0)
+    (synth/note-on! 60 1.0)
+    (doseq [n names]
+      (let [p (presets/load-preset n)]
+        (synth/load-patch! p)
+        (e/render! 960)
+        (let [{:keys [peak finite?]} (e/render! 24000)]
+          (check (str n " finite") finite?)
+          (check (str n " audible, peak " peak) (> peak 0.01))
+          (check (str n " limited") (<= peak 1.01))))))
+  ;; Round trip.
+  (let [p {:voice [[:osc {:shape :saw}] [:osc {:detune 7 :id :b}]]
+           :chain [[:svf {:cutoff 900}] [:limiter {}]]}
+        path (presets/save-preset! "test-roundtrip" p)]
+    (check "saved under patches/" (= "patches/test-roundtrip.edn" path))
+    (check "round trip" (= p (presets/load-preset "test-roundtrip")))
+    (check "listed after save" (some #{"test-roundtrip"} (presets/list-presets)))
+    (check "deleted" (presets/delete-preset! "test-roundtrip"))
+    (check "gone" (not (some #{"test-roundtrip"} (presets/list-presets)))))
+  (let [p {:voice [:osc {}]}]
+    (presets/save-preset! "test-single" p)
+    (check "single-node voice round trip" (= p (presets/load-preset "test-single")))
+    (presets/delete-preset! "test-single"))
+  ;; Errors.
+  (check "missing preset" (= "nope" (:name (second (error-of #(presets/load-preset "nope"))))))
+  (check "bad name" (error-of #(presets/load-preset "../etc/passwd")))
+  (check "invalid patch not saved" (error-of #(presets/save-preset! "test-bad" {:voice [:svf]})))
+  (check "bad EDN" (error-of #(presets/parse "{:voice [:osc" "x")))
+  (check "invalid patch EDN" (error-of #(presets/parse "{:voice [:reverb]}" "x"))))
+
+(defn- undo-tests []
+  (reset! synth/history {:undo [] :redo []})
+  (let [a {:voice [:osc {:shape :saw}] :chain [[:svf {:cutoff 500}]]}
+        b {:voice [:osc {:shape :square}] :chain [[:svf {:cutoff 500}]]}]
+    (synth/load-patch! a)
+    (synth/load-patch! b)
+    (check "undo returns previous" (= a (synth/undo!)))
+    (check "patch is previous" (= a (synth/patch)))
+    (check "redo" (= b (synth/redo!)))
+    (check "patch is redone" (= b (synth/patch)))
+    ;; Dragging one param coalesces; a different param is a new step.
+    (synth/set! :svf :cutoff 600)
+    (synth/set! :svf :cutoff 700)
+    (synth/set! :svf :cutoff 800)
+    (synth/set! :svf :res 0.5)
+    (synth/undo!)
+    (check "undo res" (= 800 (get-in (synth/patch) [:chain 0 1 :cutoff])))
+    (check "res restored" (nil? (get-in (synth/patch) [:chain 0 1 :res])))
+    (synth/undo!)
+    (check "cutoff drag undone in one step" (= 500 (get-in (synth/patch) [:chain 0 1 :cutoff])))
+    (check "live param restored in engine" (< (abs (- 500 (synth/get-param :svf :cutoff))) 1e-3))
+    (check "new edit clears redo"
+           (do (synth/load-patch! a) (nil? (synth/redo!))))
+    ;; A failed load leaves history alone.
+    (let [h @synth/history]
+      (error-of #(synth/load-patch! {:voice [:nope]}))
+      (check "failed load not recorded" (= h @synth/history)))
+    (reset! synth/history {:undo [] :redo []})
+    (check "undo on empty" (nil? (synth/undo!)))))
+
+(defn -main [& _]
+  (preset-tests)
+  (undo-tests)
+  (if (empty? @failures)
+    (println "presets and undo passed")
+    (do (doseq [f @failures] (println "FAILED:" f))
+        (cpp/exit 1))))
