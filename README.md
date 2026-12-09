@@ -6,8 +6,8 @@ blocks, compiled in-process with `cpp/raw` and swapped into the running audio
 callback. See [PLAN.md](PLAN.md), [TODO.md](TODO.md) and
 [docs/findings.md](docs/findings.md).
 
-Status: M0. The engine runs, and so do runtime patch compiles. There is no
-patch compiler, UI or example program yet.
+Status: M0. The engine runs, and so do runtime patch compiles (`./run demo`).
+There is no patch compiler or UI yet.
 
 ## Setup
 
