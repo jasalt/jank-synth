@@ -13,10 +13,11 @@ for jank.
 [Screencast_20261210_001618.webm](https://github.com/user-attachments/assets/9caf0b98-aec0-49f5-a76c-456b8e0e3931)
 
 
-**Status: early prototype (milestone M0 of [PLAN.md](PLAN.md)).** The audio
-engine, live recompiles and a spike UI work and are tested on Fedora 44 with
-PipeWire. Patches are still hand-written C++ strings; the patch compiler
-(patches as jank data) is next. See [TODO.md](TODO.md).
+**Status: prototype (milestones M0–M2 of [PLAN.md](PLAN.md)).** Patches are
+jank data compiled to C++ at runtime; a patch editor, presets, undo and a
+computer-keyboard piano work and are tested headless. Tested on Fedora 44
+with PipeWire. Polyphony, graphs (not just chains) and plugin export are
+next. See [TODO.md](TODO.md).
 
 ## Requirements
 
@@ -50,76 +51,101 @@ revisions may break things (see [docs/gotchas.md](docs/gotchas.md)).
 If you cloned without `--recurse-submodules`, run
 `git submodule update --init vendor/DaisySP`.
 
-## Run the UI demo
+## Run the patch editor
 
-![spike UI: scope, cutoff dial, resonance/pitch sliders, waveform selector](docs/spike.png)
+![patch editor: toolbar, scope, node panels with sliders, generated C++](docs/editor.png)
 
 From the `jank-synth` directory, in your desktop session (it needs a display
 and a PipeWire server):
 
 ```sh
-devenv shell -- ./run spike
+devenv shell -- ./run editor          # or: ./run editor acid
 ```
 
 The first run builds `target/libdaisysp.so`, `target/libjanksynth.so`, a
-precompiled header and the `target/spike` binary, which takes a minute or two.
-Later runs start immediately unless sources changed.
+precompiled header and the `target/editor` binary, which takes a few
+minutes. Later runs start immediately unless sources changed. The terminal
+prints `driver: :portaudio` when audio goes to your sound card; `driver:
+:null` means no device was found and it's silent (see
+[Troubleshooting](#troubleshooting)).
 
-You get a saw wave through a state-variable lowpass filter:
-
-- **Cutoff** dial (40 Hz–12 kHz), **Resonance** and **Pitch** sliders. These
-  write parameter atomics read by the audio thread; nothing recompiles.
-- **Waveform** (saw, square, triangle, sine). Each change generates a new C++
-  patch, compiles it in-process (~10 ms) and crossfades it in while audio
-  keeps playing.
-- The **scope** shows the last 512 output samples at ~30 fps.
-- The **status line** shows the driver, sample rate, swap count, xruns, worst
-  audio block time and the last compile time.
-
-The terminal prints `driver: :portaudio` when audio is going to your sound
-card. If it prints `driver: :null`, PortAudio found no device and the demo is
-silent; see [Troubleshooting](#troubleshooting).
+- **Play** with the computer keyboard: `A W S E D F T G Y H U J K` are C to
+  C, `Z`/`X` shift the octave. Notes are monophonic.
+- Each **node panel** has controls generated from the node catalogue.
+  Sliders change parameters through atomics read by the audio thread;
+  nothing recompiles. Buttons for structural options (oscillator shape,
+  filter mode) and **↑ ↓ ✕ / Add** generate a new C++ patch, compile it
+  in-process (~15 ms) and crossfade it in while sound keeps playing.
+- **Presets** are EDN files in `patches/`. **Load**, or type a name and
+  **Save**. **Undo/Redo** cover every edit; dragging one slider is a
+  single undo step.
+- **C++** shows the generated source. Invalid edits (a limiter before a
+  filter, say) show an error and leave the old patch playing.
 
 ### Live-edit it from your editor
 
 ```sh
-devenv shell -- ./dev            # same UI, JIT mode, with an nREPL server
+devenv shell -- ./dev            # same editor, JIT mode, with an nREPL server
 ```
 
-Connect your editor (CIDER, Calva, Conjure, …) to the nREPL port jank prints,
-then evaluate forms in the `jank-synth.spike` namespace while it plays:
+Connect your editor (CIDER, Calva, Conjure, …) to the nREPL port jank prints
+and change the patch as data. The window follows.
 
 ```clojure
-(in-ns 'jank-synth.spike)
+(require '[jank-synth.core :as synth])
 
-;; Redraw the scope in a different colour: takes effect on the next frame.
-(defn draw-scope [_id w h]
-  (let [s (:scope @ui-state) n (count s) mid (/ h 2.0)]
-    [[:background "#1a1020"]
-     [:polyline "#ffb000" 2
-      (map-indexed (fn [i x] [(* w (/ (double i) (dec n))) (- mid (* mid 1.8 x))]) s)]]))
+(synth/load-patch!
+  {:voice [[:osc {:shape :saw}]
+           [:osc {:shape :saw :detune 0.1}]]
+   :chain [[:ladder {:cutoff 700 :res 1.2}]
+           [:adsr {:attack 0.002 :decay 0.2 :sustain 0.3 :release 0.2}]
+           [:delay {:time 0.3 :feedback 0.4 :mix 0.3}]
+           [:limiter {}]]})
+;; => {:name "patch_v5", :recompiled? true, :ms 14.2}
 
-;; Change the generated C++: add a second detuned oscillator, then pick a
-;; waveform in the UI (or call recompile!) to hear it.
-(defn patch-src [name wave]
-  (str "namespace jsynth::gen { struct " name " : jsynth::patch {\n"
-       "  daisysp::Oscillator a, b; daisysp::Svf svf;\n"
-       "  void init(float sr) override {\n"
-       "    for(auto *o : {&a, &b}) { o->Init(sr); o->SetAmp(0.5f);\n"
-       "      o->SetWaveform(daisysp::Oscillator::" wave "); }\n"
-       "    svf.Init(sr);\n"
-       "  }\n"
-       "  void process(float const *p, float *out, int n) override {\n"
-       "    a.SetFreq(p[0]); b.SetFreq(p[0] * 1.007f); svf.SetFreq(p[2]); svf.SetRes(p[3]);\n"
-       "    for(int i = 0; i < n; ++i) { svf.Process(a.Process() + b.Process()); out[i] = p[1] * svf.Low(); }\n"
-       "  }\n"
-       "};\n"
-       "static bool r_" name " = jsynth::register_type<" name ">(\"" name "\"); }\n"))
-(recompile!)
-
-(jank-synth.engine/set-param! 1 0.15)   ; level
-(jank-synth.engine/stats)
+(synth/set! :ladder :cutoff 2000)    ; live param: no recompile
+(synth/set! :osc :shape :square)     ; static param: recompile + crossfade
+(synth/note-on! 45) (synth/note-off!)
+(synth/undo!)
+(println (synth/source))             ; the generated C++
 ```
+
+The scope is a var too: `(in-ns 'jank-synth.ui)` and redefine
+`draw-scope` to change it on the next frame.
+
+## Patches
+
+A patch is a map of `:voice` (source nodes, summed) and `:chain` (process
+nodes, in order). A node is `[type params]`. Unset params take the
+catalogue default; `:id` names a node (default: its type, then `:osc-2`,
+…). `(synth/catalogue)` lists everything:
+
+| Node | Role | Params |
+|---|---|---|
+| `:osc` | source | `:shape` saw/square/triangle/sine, `:detune` semitones, `:level`, `:pw` |
+| `:noise` | source | `:level` |
+| `:svf` | process | `:mode` low/high/band/notch/peak, `:cutoff`, `:res`, `:drive` |
+| `:ladder` | process | `:mode` lp24/lp12/bp24/hp24, `:cutoff`, `:res`, `:drive` |
+| `:adsr` | process | `:attack`, `:decay`, `:sustain`, `:release`; gates on note on/off, scales by velocity |
+| `:overdrive` | process | `:drive` |
+| `:delay` | process | `:time` (≤ 2 s), `:feedback`, `:mix` |
+| `:limiter` | post | `:gain`; must be last |
+
+Patches are checked before any C++ is generated. Errors are `ex-info` with
+the `:path` of the bad node, e.g. `[:chain 0]`, and the allowed range or
+values. Changing only numeric params writes atomics. Changing structure
+compiles a new struct; code for a structure seen before is reused. The first
+compile in a process parses the DaisySP headers (~1 s); later ones take
+12–15 ms.
+
+## The M0 spike
+
+`./run spike` (or `./dev spike`) is the first prototype: one hand-written
+C++ patch with a cutoff dial, resonance and pitch sliders, and a waveform
+combo box that recompiles. Its namespace, `jank-synth.spike`, shows the
+engine API without the patch compiler.
+
+![spike UI](docs/spike.png)
 
 ## Other programs
 
@@ -127,8 +153,9 @@ All run as `devenv shell -- <command>` from the project directory.
 
 | Command | What it does |
 |---|---|
-| `./run spike` | The UI demo above (AOT build) |
-| `./dev [name]` | JIT mode with nREPL; runs `jank-synth.dev-<name>`, default `spike` |
+| `./run editor [preset]` | The patch editor (AOT build) |
+| `./run spike` | The M0 spike UI |
+| `./dev [name]` | JIT mode with nREPL; runs `jank-synth.dev-<name>`, default `editor` |
 | `./run demo [seconds]` | Terminal-only: compiles a saw patch, plays a 4 s arpeggio, prints stats |
 | `./run soak [seconds] [every]` | Xrun soak: plays for 180 s, recompiling every 5 s; exits 1 on any xrun |
 | `./run recompile-bench [n]` | Memory and time per live recompile (n = 100) |
@@ -138,7 +165,7 @@ All run as `devenv shell -- <command>` from the project directory.
 `./run <name>` builds `target/<name>` from `examples/jank_synth/` or
 `test/jank_synth/` when sources are newer, then runs it. Add `--build-only`
 to only build. Set `JSYNTH_DRIVER=portaudio|null|auto` (default `auto`) to
-choose the audio driver for `spike`, `demo` and `soak`.
+choose the audio driver for `editor`, `spike`, `demo` and `soak`.
 
 ## Troubleshooting
 
@@ -171,12 +198,27 @@ More: [docs/gotchas.md](docs/gotchas.md).
 ## How it works
 
 ```
-Qt UI (GUI thread) ── params ──► std::atomic<float>[256] ──┐
-        │                                                  ▼
-        └─ structure change ─► C++ source ─► cpp/raw ─► patch_vN ─► atomic swap + 10 ms crossfade
-                                                                   │
-scope ◄── ring buffer ◄── PortAudio callback (C++ only) ◄──────────┘
+patch data ── validate ── layout ──┬─ same structure ─► values ─► std::atomic<float>[256] ──┐
+ (REPL, UI)                        │                                                         ▼
+                                   └─ new structure ─► C++ source ─► cpp/raw ─► patch_vN ─► atomic swap + 10 ms crossfade
+                                                                                            │
+scope ◄── ring buffer ◄── PortAudio callback (C++ only) ◄───────────────────────────────────┘
 ```
+
+- **`src/jank_synth/nodes.jank`**: the node catalogue. Each node is data:
+  its DaisySP class, C++ templates for init, per-block param application and
+  per-sample processing, and its params with kind (`:live` or `:static`),
+  default and range.
+- **`src/jank_synth/compile.jank`**: pure functions. `validate` checks a
+  patch, `layout` assigns each live param a slot in the param array,
+  `generate` fills the templates into one C++ struct. Slots 0–3 hold pitch,
+  gate, velocity and a note counter. Live params alternate between two banks
+  on each recompile, so the patch fading out keeps reading its own values.
+- **`src/jank_synth/core.jank`**: `load-patch!`, `set!`, notes, undo/redo,
+  and a cache of compiled structures.
+- **`src/jank_synth/ui.jank`**: the editor. Node panels are a `jank-qt.ui`
+  view of the patch atom.
+- **`src/jank_synth/presets.jank`**: EDN presets in `patches/`.
 
 - **`native/jank_synth/engine.hpp`**: PortAudio, null and offline drivers;
   current/pending patch with crossfade; retired patches handed back through a
@@ -186,8 +228,9 @@ scope ◄── ring buffer ◄── PortAudio callback (C++ only) ◄───
   `register_type<T>(name)`. The registry itself lives in
   `target/libjanksynth.so`, so AOT binaries and code compiled at runtime
   share it.
-- **`src/jank_synth/engine.jank`**: the control API: `start!`, `stop!`,
-  `compile-cpp!`, `load!`, `set-param!`, `scope`, `stats`, `render!`.
+- **`src/jank_synth/engine.jank`**: the low-level control API: `start!`,
+  `stop!`, `compile-cpp!`, `load!`, `set-param!`, `scope`, `stats`,
+  `render!`.
 - Every compile gets a fresh struct name (`spike_v12`), because C++ names
   can't be redefined. Old code stays loaded: ~50 KiB (JIT) to ~175 KiB (AOT)
   per recompile.
@@ -196,7 +239,10 @@ AOT binaries use jank's `--runtime dynamic`, which includes Clang/LLVM, so
 the live compiles work there as in the REPL.
 Measurements: [docs/findings.md](docs/findings.md).
 
-## Using the engine from a REPL
+## Using the engine directly
+
+Below the patch compiler, the engine takes any C++ struct derived from
+`jsynth::patch`:
 
 ```clojure
 (require '[jank-synth.engine :as e])
@@ -230,10 +276,11 @@ multi-line forms fail there.
 ## Layout
 
 ```
-examples/jank_synth/  spike (UI), demo, soak, recompile_bench, dev_spike
+examples/jank_synth/  editor, spike, demo, soak, recompile_bench, dev_*
 native/jank_synth/    engine.hpp, patch.hpp, registry.cpp
-src/jank_synth/       engine.jank
-test/jank_synth/      engine_test, spike_test
+src/jank_synth/       engine, nodes, compile, core, presets, ui
+patches/              EDN presets
+test/jank_synth/      engine, spike, compile, presets, editor tests
 docs/                 findings.md (measurements), gotchas.md (pitfalls)
 vendor/DaisySP        submodule
 scripts/env.sh        compiler flags; builds target/*.so

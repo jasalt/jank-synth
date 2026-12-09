@@ -114,6 +114,33 @@ exist.
 and parsing it gives `nil`. Read such files in C++ (see
 `examples/jank_synth/recompile_bench.jank`).
 
+### jank-qt handler arity
+
+`:clicked` (and other signals whose default overload has no arguments) calls
+the handler with zero args. `(fn [_] …)` throws `Invalid call … with 0 args`,
+reported by jank-qt as a handler error, not a crash. Use `(fn [] …)`.
+`:value-changed`, `:toggled` and `:current-text-changed` pass one.
+
+### `qt/make` vs `jank-qt.ui` layouts
+
+`(qt/make :QWidget {:layout :vbox})` takes a keyword. The
+`[:vbox {:spacing 6}]` form only works in `jank-qt.ui` descriptions; given to
+`qt/make` it fails with ``Objects of type `persistent_vector` are not
+nameable``.
+
+### No `clojure.edn`, no `file-seq`
+
+`read-string` reads EDN-like data. On bad input it throws `jank.error_ref`,
+which has no message; catch it and say "not valid EDN" yourself. `file-seq`
+throws `TODO: port file-seq`; list directories with `std::filesystem` in a
+`cpp/raw` block (`presets.jank`).
+
+### Closure predicates with only `%1`
+
+`#(str/includes? %1 "x")` is a one-argument fn. Calling it with two args is an
+arity error, as in Clojure. Use `(fn [m _] …)` when a callback gets more
+arguments than it uses.
+
 ## Running things
 
 ### Program arguments to `run-main` need `--`

@@ -38,6 +38,33 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 - [x] spike UI: dial for cutoff + scope (`./run spike`, `./dev spike`,
       `spike-test` renders it offscreen to `target/spike.png`)
 
-## M1–M4
+## M1: engine and compiler
+
+- [x] `nodes.jank`: osc, noise, svf, ladder, adsr, overdrive, delay, limiter
+      as data (class, C++ templates, params with kind/default/range)
+- [x] `compile.jank`: validation with `ex-info` + `:path` before any C++,
+      slot layout (two banks so a fading-out patch keeps its values),
+      codegen
+- [x] `core.jank`: `load-patch!` (values only when the structure is
+      unchanged, compiled-code cache), `set!`, `note-on!`/`note-off!`
+      (pitch, gate, velocity, note counter in slots 0–3)
+- [x] C++ compile errors keep the old patch; ex-info carries the source
+- [x] tests: codegen, validation, offline render of every node, pitch,
+      ADSR release/retrigger, live params, cache (`compile-test`)
+
+## M2: Qt UI
+
+- [x] editor (`./run editor`, `./dev editor`): node panels as a
+      `jank-qt.ui` view of the patch, sliders (live) and buttons (static)
+      from the catalogue, add/move/remove, scope, stats, errors, C++ view
+- [x] computer keyboard as piano
+- [x] presets as EDN in `patches/` (load/save/list/delete), undo/redo with
+      coalesced slider drags
+- [x] tests: `presets-test`, `editor-test` (offscreen, `target/editor.png`)
+- [ ] spectrum view
+- [ ] focus: typing in the preset name box also plays notes (the event
+      filter is on the window)
+
+## M3–M4
 
 See PLAN.md milestones; items are added here as they start.

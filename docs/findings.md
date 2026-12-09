@@ -116,3 +116,60 @@ Gotchas hit:
   caught it once it checked the trace's vertical span, not just its pixel count.
 - `Math/pow` doesn't exist; use `(cpp/std.pow …)` with `cmath` included.
 - `slurp` of `/proc/self/statm` returns `""` (M0.4).
+
+## M1: patch compiler
+
+Patches are data (`{:voice [...] :chain [...]}`); `compile.jank` validates
+them, assigns live params to slots and fills C++ templates from the node
+catalogue into one struct per structure.
+
+`load-patch!` timings (JIT, null driver, VM):
+
+| Case | Time |
+|---|---|
+| First compile in the process (DaisySP headers parsed) | ~1.1 s |
+| New structure (init, acid, supersaw, wind presets) | 12–15 ms |
+| Structure compiled before (cache hit) | 0.2–2 ms |
+| Same structure, new values (atomics only) | ~0.2 ms |
+| `set!` of one live param (validate + atomic) | ~0.12 ms |
+
+Design points that came out of testing:
+
+- **Two param banks.** A recompile swaps patches with a 10 ms crossfade,
+  and both patches run during it. If the new patch's live params reused the
+  old one's slots, writing the new values would jump the old patch's
+  parameters mid-fade. Live params go to slots 8–127 and 136–255
+  alternately; the cache is keyed by `[structure bank]`.
+- **Note counter, not a trigger flag.** The audio thread can't clear a
+  flag safely without a race against the UI. `note-on!` increments slot 3;
+  each patch retriggers its envelopes when the counter differs from the last
+  one it saw. A freshly swapped-in patch adopts the current counter rather
+  than retriggering.
+- **Undo coalescing.** Each slider step is a `set!`; consecutive edits of the
+  same `[node param]` form one undo step.
+- **Compile errors.** A bad template surfaces as a `jank.error_ref` from
+  `eval` (clang's diagnostics go to stderr). `load-patch!` turns it into an
+  ex-info carrying the generated source and keeps the old patch.
+
+## M2: editor
+
+`./run editor`: toolbar and scope are built imperatively; the node panels are
+a `jank-qt.ui/mount!` view watching the patch state atom, placed inside a
+`QScrollArea` with `setWidget`. Static params became checkable buttons rather
+than combo boxes, because `jank-qt.ui` can't populate combo items
+declaratively. `editor-test` drives it offscreen: sliders, buttons, add,
+move, remove, undo, an invalid move (error shown, patch kept), keyboard
+notes, preset load, the C++ view, and 0 xruns.
+
+Gotchas hit:
+
+- A jank local named `slots` in `compile.jank` worked in the compiler test
+  but broke codegen in the editor test, once Qt headers were loaded (see
+  gotchas).
+- `:clicked` handlers get no arguments with jank-qt's default overload; a
+  `(fn [_] …)` handler throws an arity error.
+- `qt/make` takes `:layout :vbox`, not `[:vbox]`; the vector form is only
+  for `jank-qt.ui` descriptions.
+- jank has no `clojure.edn`; presets use `read-string`, whose parse errors
+  are `jank.error_ref` with no message. `file-seq` throws "TODO: port"; the
+  preset listing uses `std::filesystem` in a `cpp/raw` block.
