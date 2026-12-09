@@ -1,0 +1,62 @@
+(ns jank-synth.soak
+  "Xrun soak: ./run soak [seconds] [recompile-every-s]
+
+   Plays a saw -> SVF patch for `seconds` (default 180), recompiling and
+   swapping a new patch every `recompile-every-s` (default 5) and sweeping
+   the cutoff param. Prints stats every 10 s. Driver from JSYNTH_DRIVER
+   (default auto). Exits 1 if any xrun was counted."
+  (:require [jank-synth.engine :as e])
+  (:include "unistd.h" "cstdlib"))
+
+(defn- sleep-ms [ms] (cpp/usleep (cpp/cast cpp/int (* 1000 ms))))
+
+(defn- patch-src [name]
+  (str "namespace jsynth::gen { struct " name " : jsynth::patch {\n"
+       "  daisysp::Oscillator osc; daisysp::Svf svf;\n"
+       "  void init(float sr) override {\n"
+       "    osc.Init(sr); osc.SetAmp(1.0f);\n"
+       "    osc.SetWaveform(daisysp::Oscillator::WAVE_POLYBLEP_SAW);\n"
+       "    svf.Init(sr); svf.SetRes(0.4f);\n"
+       "  }\n"
+       "  void process(float const *p, float *out, int n) override {\n"
+       "    osc.SetFreq(p[0]); svf.SetFreq(p[2]);\n"
+       "    for(int i = 0; i < n; ++i) { svf.Process(osc.Process()); out[i] = p[1] * svf.Low(); }\n"
+       "  }\n"
+       "};\n"
+       "static bool r_" name " = jsynth::register_type<" name ">(\"" name "\"); }\n"))
+
+(defn- env-driver []
+  (let [d (cpp/getenv "JSYNTH_DRIVER")]
+    (if (cpp/== d cpp/nullptr) :auto (keyword (str (cpp/std.string d))))))
+
+(defn- compile-load! []
+  (let [p (e/next-name! "soak")]
+    (e/compile-cpp! (patch-src p))
+    (e/load! p)))
+
+(defn -main [& args]
+  (let [seconds (if (seq args) (parse-long (first args)) 180)
+        every (if (next args) (parse-long (second args)) 5)
+        driver (e/start! {:driver (env-driver)})]
+    (println "soak:" seconds "s on" driver ", recompile every" every "s")
+    (e/set-gain! 0.4)
+    (e/set-param! 0 110) (e/set-param! 1 0.3) (e/set-param! 2 600)
+    (compile-load!)
+    (e/reset-stats!)
+    ;; 100 ms ticks: sweep cutoff, recompile every `every` s, report every 10 s.
+    (dotimes [tick (* 10 seconds)]
+      (e/set-param! 2 (+ 400 (* 1200 (/ (mod tick 40) 40.0))))
+      (when (and (pos? tick) (zero? (mod tick (* 10 every))))
+        (compile-load!))
+      (when (and (pos? tick) (zero? (mod tick 100)))
+        (let [st (e/stats)]
+          (println (str (quot tick 10) " s: xruns " (:xruns st) ", swaps " (:swaps st)
+                        ", max block " (:max-block-us st) " us"))))
+      (sleep-ms 100))
+    (let [st (e/stats)]
+      (e/stop!)
+      (println "result:" (pr-str st))
+      (if (zero? (:xruns st))
+        (println "soak passed: no xruns")
+        (do (println "soak FAILED:" (:xruns st) "xruns")
+            (cpp/exit 1))))))
