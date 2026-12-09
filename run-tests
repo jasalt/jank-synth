@@ -20,3 +20,4 @@ check() {
 }
 check engine-test '^engine render, swap and null driver passed$'
 check spike-test '^spike UI controls, recompile and scope passed$'
+check compile-test '^patch compiler validation, codegen, render and live params passed$'

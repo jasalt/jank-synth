@@ -1,0 +1,177 @@
+(ns jank-synth.compile-test
+  "Patch compiler: validation errors, layout, generated C++, offline render
+   of every node type, live params without recompiling, cache reuse and
+   C++ compile errors keeping the old patch."
+  (:require [clojure.string :as str]
+            [jank-synth.compile :as c]
+            [jank-synth.core :as synth]
+            [jank-synth.engine :as e]
+            [jank-synth.nodes :as nodes]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- error-of
+  "[message data] of the ex-info f throws, or nil."
+  [f]
+  (try (f) nil
+       (catch cpp/jank.runtime.object_ref ex [(ex-message ex) (ex-data ex)])))
+
+(defn- rejects [label patch pred]
+  (let [[msg data] (error-of #(c/validate patch))]
+    (check (str label " rejected") msg)
+    (when msg (check (str label ": " msg) (pred msg data)))))
+
+(defn- validation-tests []
+  (rejects "not a map" [:osc] (fn [m d] (str/includes? m "map")))
+  (rejects "no voice" {:chain []} (fn [m d] (str/includes? m ":voice")))
+  (rejects "unknown key" {:voice [:osc] :fx []} (fn [m d] (= [:fx] (:keys d))))
+  (rejects "unknown node" {:voice [:osc] :chain [[:reverb {}]]}
+           (fn [m d] (and (= [:chain 0] (:path d)) (= :reverb (:type d)))))
+  (rejects "source in chain" {:voice [:osc] :chain [[:osc {}]]} (fn [m d] (= :source (:role d))))
+  (rejects "filter as voice" {:voice [:svf]} (fn [m d] (= [:voice 0] (:path d))))
+  (rejects "unknown param" {:voice [:osc {:cutof 3}]} (fn [m d] (= :cutof (:param d))))
+  (rejects "out of range" {:voice [:osc] :chain [[:svf {:cutoff 99999}]]}
+           (fn [m d] (and (= 16000 (:max d)) (= [:chain 0] (:path d)))))
+  (rejects "not a number" {:voice [:osc] :chain [[:svf {:res "x"}]]} (fn [m d] (= "x" (:value d))))
+  (rejects "bad static" {:voice [:osc {:shape :zigzag}]} (fn [m d] (some #{:saw} (:allowed d))))
+  (rejects "post not last" {:voice [:osc] :chain [[:limiter {}] [:svf {}]]}
+           (fn [m d] (= [:chain 0] (:path d))))
+  (rejects "duplicate id" {:voice [[:osc {:id :a}] [:osc {:id :a}]]} (fn [m d] (= :a (:id d))))
+  (rejects "bad node shape" {:voice [:osc] :chain [[:svf 1 2]]} (fn [m d] (= [:chain 0] (:path d))))
+  (check "single voice node accepted" (= 1 (count (c/validate {:voice [:osc {}]}))))
+  (check "ids numbered"
+         (= [:osc :osc-2 :lead] (mapv :id (c/validate {:voice [[:osc] [:osc] [:osc {:id :lead}]]})))))
+
+(defn- layout-tests []
+  (let [nodes (c/validate {:voice [:osc {:detune 7}] :chain [[:svf {:cutoff 800}]]})
+        lo0 (c/layout nodes 0)
+        lo1 (c/layout nodes 1)]
+    (check "bank 0 slots from 8" (= 8 (apply min (vals (:slots lo0)))))
+    (check "bank 1 slots from 136" (= 136 (apply min (vals (:slots lo1)))))
+    (check "value placed" (= 800 (get (:values lo0) (get (:slots lo0) [:svf :cutoff]))))
+    (check "default filled" (= 0.2 (get (:values lo0) (get (:slots lo0) [:svf :res]))))
+    (check "static params get no slot" (nil? (get (:slots lo0) [:osc :shape]))))
+  (let [s #(c/structure (c/validate %))]
+    (check "live values don't change structure"
+           (= (s {:voice [:osc {:detune 1}] :chain [[:svf {:cutoff 100}]]})
+              (s {:voice [:osc {:detune 5}] :chain [[:svf {:cutoff 900}]]})))
+    (check "static values change structure"
+           (not= (s {:voice [:osc {:shape :saw}]}) (s {:voice [:osc {:shape :square}]})))
+    (check "node order changes structure"
+           (not= (s {:voice [:osc] :chain [[:svf] [:overdrive]]})
+                 (s {:voice [:osc] :chain [[:overdrive] [:svf]]})))))
+
+(defn- codegen-tests []
+  (let [src (:source (c/compile-patch {:voice [:osc {:shape :square}]
+                                       :chain [[:svf {:mode :high}] [:limiter {}]]}
+                                      "cg_test" 0))]
+    (check "struct named" (str/includes? src "struct cg_test : jsynth::patch"))
+    (check "static value inlined" (str/includes? src "WAVE_POLYBLEP_SQUARE"))
+    (check "svf mode output" (str/includes? src "x = n_svf.High();"))
+    (check "live param read from slot" (re-find #"n_svf\.SetFreq\(fminf\(p\[\d+\]" src))
+    (check "limiter after loop" (> (str/index-of src "n_limiter.ProcessBlock")
+                                   (str/index-of src "out[i] = x;")))
+    (check "registers itself" (str/includes? src "register_type<cg_test>(\"cg_test\")"))
+    (check "no unfilled placeholders" (not (re-find #"\{[a-z]+\}" src)))))
+
+(defn- render
+  "Load patch, let the crossfade from the previous one finish, render n."
+  [patch n]
+  (synth/load-patch! patch)
+  (e/render! 960)
+  (e/render! n))
+
+(defn- audio-tests []
+  (e/set-sample-rate! 48000)
+  (e/set-gain! 1.0)
+  (synth/note-on! 57 1.0)
+  ;; Every node type renders finite, non-silent audio.
+  (doseq [[label patch] [["osc" {:voice [:osc {:shape :sine :level 0.5}]}]
+                         ["noise" {:voice [:noise {:level 0.5}]}]
+                         ["svf" {:voice [:osc] :chain [[:svf {:cutoff 500}]]}]
+                         ["ladder" {:voice [:osc] :chain [[:ladder {:cutoff 800 :res 0.5}]]}]
+                         ["adsr" {:voice [:osc] :chain [[:adsr {:attack 0.001}]]}]
+                         ["overdrive" {:voice [:osc {:shape :sine}] :chain [[:overdrive {:drive 0.8}]]}]
+                         ["delay" {:voice [:osc] :chain [[:delay {:time 0.01 :feedback 0.5}]]}]
+                         ["limiter" {:voice [[:osc] [:osc {:detune 7}] [:noise {:level 1}]]
+                                     :chain [[:limiter {:gain 4}]]}]]]
+    (let [{:keys [peak finite?]} (render patch 9600)]
+      (check (str label " finite") finite?)
+      (check (str label " non-silent") (> peak 0.01))
+      (check (str label " bounded") (< peak 10))))
+  ;; Sine level and pitch.
+  (let [{:keys [peak rms]} (render {:voice [:osc {:shape :sine :level 0.5}]} 48000)]
+    (check "sine peak = level" (< (abs (- peak 0.5)) 0.02))
+    (check "sine rms" (< (abs (- rms 0.3536)) 0.02)))
+  (let [s (e/offline-samples 0 48000)
+        crossings (count (filter (fn [[a b]] (and (<= a 0.0) (> b 0.0))) (partition 2 1 s)))]
+    (check (str "A3 = 220 Hz, got " crossings " crossings") (<= 218 crossings 222)))
+  ;; Limiter keeps a hot signal under 1.
+  (check "limiter limits" (<= (:peak (render {:voice [[:osc {:shape :square}] [:osc {:shape :square :detune 0.1}]]
+                                              :chain [[:limiter {:gain 4}]]} 9600))
+                              1.01))
+  ;; ADSR: release to silence after note-off.
+  (render {:voice [:osc {:shape :sine}] :chain [[:adsr {:attack 0.001 :release 0.01}]]} 4800)
+  (synth/note-off!)
+  (e/render! 4800)
+  (let [{:keys [peak]} (e/render! 4800)]
+    (check "adsr releases to silence" (< peak 0.001)))
+  (synth/note-on! 57 1.0)
+  (check "adsr retriggers" (> (:peak (e/render! 4800)) 0.5)))
+
+(defn- live-tests []
+  (let [p {:voice [:osc {:shape :sine :level 0.5}] :chain [[:svf {:cutoff 2000}]]}
+        r1 (synth/load-patch! p)
+        compiles (:compiles @synth/state)
+        r2 (synth/load-patch! (assoc-in p [:voice 1 :level] 0.25))]
+    (check "first load compiles or reuses" (string? (:name r1)))
+    (check "value-only change doesn't recompile" (not (:recompiled? r2)))
+    (check "same struct" (= (:name r1) (:name r2)))
+    (check "no new compile" (= compiles (:compiles @synth/state)))
+    (check "new level applied" (< (abs (- 0.25 (synth/get-param :osc :level))) 1e-6))
+    (synth/set! :svf :cutoff 500)
+    (check "set! writes live param" (< (abs (- 500 (synth/get-param :svf :cutoff))) 1e-3))
+    (check "set! updates patch data" (= 500 (get-in (synth/patch) [:chain 0 1 :cutoff])))
+    (check "set! validates range" (error-of #(synth/set! :svf :cutoff -5)))
+    (check "bad set! leaves value" (< (abs (- 500 (synth/get-param :svf :cutoff))) 1e-3))
+    (check "set! unknown node" (= :nope (:id (second (error-of #(synth/set! :nope :x 1))))))
+    ;; Static param via set!: reloads with new code.
+    (let [before (:name @synth/state)]
+      (synth/set! :osc :shape :square)
+      (check "static set! recompiles" (not= before (:name @synth/state)))
+      (check "static set! updates patch" (= :square (get-in (synth/patch) [:voice 0 1 :shape]))))
+    ;; Going back to an earlier structure in the same bank reuses compiled code.
+    (let [n (:compiles @synth/state)]
+      (synth/load-patch! {:voice [:osc {:shape :sine}] :chain [[:svf {}]]})
+      (synth/load-patch! {:voice [:osc {:shape :square}] :chain [[:svf {}]]})
+      (synth/load-patch! {:voice [:osc {:shape :sine}] :chain [[:svf {}]]})
+      (check "cache reuses code" (< (- (:compiles @synth/state) n) 3)))))
+
+(defn- error-tests []
+  (synth/load-patch! {:voice [:osc {:shape :sine}]})
+  (let [before (:name @synth/state)]
+    (check "invalid patch keeps old"
+           (and (error-of #(synth/load-patch! {:voice [:nope]})) (= before (:name @synth/state))))
+    ;; A catalogue entry with broken C++: compile error -> ex-info with source.
+    (alter-var-root #'nodes/catalogue assoc :broken
+                    {:role :process :class "int" :init "{m} = 0;" :params {} :block {}
+                     :tick "x = this_does_not_exist(x);"})
+    (let [[msg data] (error-of #(synth/load-patch! {:voice [:osc] :chain [[:broken {}]]}))]
+      (check "compile error reported" (and msg (str/includes? msg "compile failed")))
+      (check "compile error has source" (str/includes? (str (:source data)) "this_does_not_exist")))
+    (alter-var-root #'nodes/catalogue dissoc :broken)
+    (check "old patch kept after compile error" (= before (:name @synth/state)))
+    (check "still renders" (> (:peak (e/render! 4800)) 0.1))))
+
+(defn -main [& _]
+  (validation-tests)
+  (layout-tests)
+  (codegen-tests)
+  (audio-tests)
+  (live-tests)
+  (error-tests)
+  (if (empty? @failures)
+    (println "patch compiler validation, codegen, render and live params passed")
+    (do (doseq [f @failures] (println "FAILED:" f))
+        (cpp/exit 1))))
