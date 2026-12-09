@@ -1,0 +1,157 @@
+(ns jank-synth.nodes
+  "The node catalogue: one entry per node type, plain data. Everything else
+   (validation, code generation, UI controls) reads this table, so adding a
+   DaisySP block means adding an entry here.
+
+   Entry keys:
+     :doc     one line
+     :role    :source  produces x from nothing (first node of a chain)
+              :process x -> x, per sample
+              :post    runs once per block over the whole output buffer
+     :class   C++ member type
+     :params  {param-key spec}; spec keys:
+                :kind     :live   a float in the engine's param atomics,
+                                   applied once per block (no recompile)
+                          :static baked into the generated code
+                                   (changing it recompiles)
+                :default  value used when the patch omits it
+                :min :max range for :live params (validated, inclusive)
+                :unit     display only
+                :values   {keyword cpp-expr} for :static params
+     :init    C++ run in init(sr), once per param {m} = member, {sr} = rate
+     :block   {param-key template} run per block; {v} = the param's value
+              expression. For :static params, {v} is the :values expr.
+     :tick    C++ per sample; reads/writes float x. {m} = member.
+     :post    for :post nodes: C++ per block over out[0..n).
+
+   Template placeholders: {m} member, {v} value, {sr} sample rate,
+   {pitch} note pitch in Hz, {gate} bool gate, {trig} bool retrigger this
+   block, {vel} velocity 0..1."
+  (:require [clojure.string :as str]))
+
+(def catalogue
+  {:osc
+   {:doc "Band-limited oscillator; follows the note pitch, shifted by :detune semitones"
+    :role :source
+    :class "daisysp::Oscillator"
+    :init "{m}.Init({sr}); {m}.SetAmp(1.0f);"
+    :params {:shape {:kind :static :default :saw
+                     :values {:sine "daisysp::Oscillator::WAVE_SIN"
+                              :triangle "daisysp::Oscillator::WAVE_POLYBLEP_TRI"
+                              :saw "daisysp::Oscillator::WAVE_POLYBLEP_SAW"
+                              :square "daisysp::Oscillator::WAVE_POLYBLEP_SQUARE"}}
+             :detune {:kind :live :default 0 :min -48 :max 48 :unit "st"}
+             :pw {:kind :live :default 0.5 :min 0.05 :max 0.95}
+             :level {:kind :live :default 1 :min 0 :max 1}}
+    :block {:shape "{m}.SetWaveform({v});"
+            :detune "{m}.SetFreq({pitch} * powf(2.0f, {v} / 12.0f));"
+            :pw "{m}.SetPw({v});"
+            :level "{m}.SetAmp({v});"}
+    :tick "x = {m}.Process();"}
+
+   :noise
+   {:doc "White noise"
+    :role :source
+    :class "daisysp::WhiteNoise"
+    :init "{m}.Init();"
+    :params {:level {:kind :live :default 0.5 :min 0 :max 1}}
+    :block {:level "{m}.SetAmp({v});"}
+    :tick "x = {m}.Process();"}
+
+   :svf
+   {:doc "State-variable filter (2-pole)"
+    :role :process
+    :class "daisysp::Svf"
+    :init "{m}.Init({sr});"
+    :params {:mode {:kind :static :default :low
+                    :values {:low "Low" :high "High" :band "Band" :notch "Notch" :peak "Peak"}}
+             :cutoff {:kind :live :default 1000 :min 20 :max 16000 :unit "Hz"}
+             :res {:kind :live :default 0.2 :min 0 :max 1}
+             :drive {:kind :live :default 0 :min 0 :max 1}}
+    :block {:cutoff "{m}.SetFreq(fminf({v}, {sr} / 3.0f));"
+            :res "{m}.SetRes({v});"
+            :drive "{m}.SetDrive({v});"}
+    ;; :mode picks the output method, so it appears in :tick, not :block.
+    :tick "{m}.Process(x); x = {m}.{mode}();"}
+
+   :ladder
+   {:doc "Moog-style ladder filter (4-pole)"
+    :role :process
+    :class "daisysp::LadderFilter"
+    :init "{m}.Init({sr});"
+    :params {:mode {:kind :static :default :lp24
+                    :values {:lp24 "daisysp::LadderFilter::FilterMode::LP24"
+                             :lp12 "daisysp::LadderFilter::FilterMode::LP12"
+                             :bp24 "daisysp::LadderFilter::FilterMode::BP24"
+                             :hp24 "daisysp::LadderFilter::FilterMode::HP24"}}
+             :cutoff {:kind :live :default 1000 :min 20 :max 16000 :unit "Hz"}
+             :res {:kind :live :default 0.3 :min 0 :max 1.8}
+             :drive {:kind :live :default 1 :min 0 :max 4}}
+    :block {:mode "{m}.SetFilterMode({v});"
+            :cutoff "{m}.SetFreq({v});"
+            :res "{m}.SetRes({v});"
+            :drive "{m}.SetInputDrive({v});"}
+    :tick "x = {m}.Process(x);"}
+
+   :adsr
+   {:doc "Amplitude envelope (VCA) driven by note-on!/note-off!, scaled by velocity"
+    :role :process
+    :class "daisysp::Adsr"
+    :init "{m}.Init({sr});"
+    :params {:attack {:kind :live :default 0.005 :min 0.0005 :max 10 :unit "s"}
+             :decay {:kind :live :default 0.2 :min 0.001 :max 10 :unit "s"}
+             :sustain {:kind :live :default 0.7 :min 0 :max 1}
+             :release {:kind :live :default 0.3 :min 0.001 :max 10 :unit "s"}}
+    :block {:attack "{m}.SetAttackTime({v});"
+            :decay "{m}.SetDecayTime({v});"
+            :sustain "{m}.SetSustainLevel({v});"
+            :release "{m}.SetReleaseTime({v});"}
+    :prelude "if({trig}) {m}.Retrigger(false);"
+    :tick "x *= {m}.Process({gate}) * {vel};"}
+
+   :overdrive
+   {:doc "Soft-clipping overdrive"
+    :role :process
+    :class "daisysp::Overdrive"
+    :init "{m}.Init();"
+    :params {:drive {:kind :live :default 0.4 :min 0 :max 1}}
+    :block {:drive "{m}.SetDrive({v});"}
+    :tick "x = {m}.Process(x);"}
+
+   :delay
+   {:doc "Feedback delay, up to 2 s"
+    :role :process
+    ;; 2 s at 48 kHz. Allocated with the patch on the control thread.
+    :class "daisysp::DelayLine<float, 96000>"
+    :init "{m}.Init();"
+    :params {:time {:kind :live :default 0.3 :min 0.001 :max 1.99 :unit "s"}
+             :feedback {:kind :live :default 0.4 :min 0 :max 0.95}
+             :mix {:kind :live :default 0.3 :min 0 :max 1}}
+    :block {:time "{m}.SetDelay(fminf({v} * {sr}, 95999.0f));"
+            :feedback "float {m}_fb = {v};"
+            :mix "float {m}_mix = {v};"}
+    :tick "{ float d = {m}.Read(); {m}.Write(x + d * {m}_fb); x = x * (1.0f - {m}_mix) + d * {m}_mix; }"}
+
+   :limiter
+   {:doc "Output limiter (per block); keep last"
+    :role :post
+    :class "daisysp::Limiter"
+    :init "{m}.Init();"
+    :params {:gain {:kind :live :default 1 :min 0 :max 4}}
+    :block {}
+    :post "{m}.ProcessBlock(out, n, {gain});"}})
+
+(defn node [type] (get catalogue type))
+
+(defn param-keys
+  "Params of a node type in a stable order (slot assignment depends on it)."
+  [type]
+  (sort (keys (:params (node type)))))
+
+(defn live-params [type]
+  (filter #(= :live (:kind (get-in catalogue [type :params %]))) (param-keys type)))
+
+(defn fill
+  "Replace {key} placeholders in template s from map m (string keys)."
+  [s m]
+  (reduce-kv (fn [acc k v] (str/replace acc (str "{" k "}") (str v))) s m))
