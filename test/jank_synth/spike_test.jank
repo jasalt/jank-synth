@@ -44,7 +44,13 @@ inline int trace_height(long long id) {
     (qt/later! ms (fn []
                     (try ((first fs))
                          (catch cpp/jank.runtime.object_ref ex
-                           (swap! failures conj (str "step threw: " (or (ex-message ex) (pr-str ex))))))
+                           (swap! failures conj (str "step threw: " (or (ex-message ex) (pr-str ex)))))
+                         ;; Without these a bad step escapes, the chain stops
+                         ;; and the test hangs until killed.
+                         (catch cpp/std.exception ex
+                           (swap! failures conj (str "step threw: " (cpp/.what ex))))
+                         (catch cpp/jank.error_ref _
+                           (swap! failures conj "step threw a jank runtime error")))
                     (apply steps ms (rest fs))))))
 
 (defn -main [& _]

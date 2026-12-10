@@ -8,7 +8,7 @@
             [jank-synth.engine :as e]
             [jank-synth.presets :as presets]
             [jank-synth.ui :as ui])
-  (:include "jank_qt/native.hpp" "QPixmap" "QAbstractButton" "QKeyEvent" "QApplication"))
+  (:include "jank_qt/native.hpp" "QPixmap" "QAbstractButton" "QKeyEvent" "QApplication" "cstdlib"))
 
 (cpp/raw "namespace jsynth_editor_test {
 inline void click(long long id) {
@@ -33,9 +33,16 @@ inline bool save(long long id, char const *path) {
   (if (empty? fs)
     (qt/stop!)
     (qt/later! ms (fn []
+                    (when (cpp/getenv "JSYNTH_TRACE") (println "step" (count fs) "left"))
                     (try ((first fs))
                          (catch cpp/jank.runtime.object_ref ex
-                           (swap! failures conj (str "step threw: " (or (ex-message ex) (pr-str ex))))))
+                           (swap! failures conj (str "step threw: " (or (ex-message ex) (pr-str ex)))))
+                         ;; Without these a bad step escapes, the chain stops
+                         ;; and the test hangs until killed.
+                         (catch cpp/std.exception ex
+                           (swap! failures conj (str "step threw: " (cpp/.what ex))))
+                         (catch cpp/jank.error_ref _
+                           (swap! failures conj "step threw a jank runtime error")))
                     (apply steps ms (rest fs))))))
 
 (defn- click! [id]
@@ -46,7 +53,9 @@ inline bool save(long long id, char const *path) {
 (defn -main [& _]
   (synth/start! {:driver :null})
   (e/set-gain! 0.5)
-  (synth/load-patch! (presets/load-preset "init"))
+  ;; Mono, everything in :chain: the panel/edit checks below rely on it.
+  (synth/load-patch! {:voice [:osc {:shape :saw}]
+                      :chain [[:svf {:cutoff 1200 :res 0.2}] [:adsr {}] [:limiter {}]]})
   (let [swaps (atom 0)
         win (atom nil)
         find (fn [nm] (qt/find @win nm))]
@@ -96,6 +105,21 @@ inline bool save(long long id, char const *path) {
              (check "invalid move kept patch" (= p (synth/patch))))
           #(check "error shown" (and (qt/get (find "error") :visible)
                                      (re-find #"last" (qt/get (find "error") :text))))
+          ;; Polyphony control and FX section.
+          #(qt/set! (find "voices") :value 3)
+          #(do (check "voices spin box sets :voices" (= 3 (:voices (synth/patch))))
+               (check "3 voices compiled" (= 3 (synth/voice-count)))
+               (click! (find "fx-overdrive")))
+          #(do (check "overdrive moved to fx, limiter follows"
+                      (and (= [:svf :adsr] (mapv first (:chain (synth/patch))))
+                           (= [:overdrive :limiter] (mapv first (:fx (synth/patch))))))
+               (check "fx panel" (find "node-overdrive"))
+               (click! (find "fx-overdrive")))
+          #(do (check "back to chain, limiter last again"
+                      (and (= [:svf :adsr :overdrive :limiter] (mapv first (:chain (synth/patch))))
+                           (not (contains? (synth/patch) :fx))))
+               (synth/note-off!)
+               (synth/load-patch! {:voice [:osc] :chain [[:adsr {}]]}))
           ;; Keyboard.
           #(do (ui/key-event! {:type :key-press :text "a"})
                (check "A plays C4" (and (near? (e/param 0) 261.63 0.1) (= 1.0 (e/param 1)))))
@@ -107,9 +131,9 @@ inline bool save(long long id, char const *path) {
           ;; Real key events: a focused slider passes letters up to the
           ;; window (plays); the name box keeps them (types).
           #(do (synth/note-off!)
-               (cpp/jsynth_editor_test.key (cpp/cast cpp/long (find "param-svf-res")) (cpp/cast cpp/int 0x53) "s" true)
+               (cpp/jsynth_editor_test.key (cpp/cast cpp/long (find "param-adsr-sustain")) (cpp/cast cpp/int 0x53) "s" true)
                (check "key on focused slider plays" (= 1.0 (e/param 1)))
-               (cpp/jsynth_editor_test.key (cpp/cast cpp/long (find "param-svf-res")) (cpp/cast cpp/int 0x53) "s" false)
+               (cpp/jsynth_editor_test.key (cpp/cast cpp/long (find "param-adsr-sustain")) (cpp/cast cpp/int 0x53) "s" false)
                (check "release on slider" (= 0.0 (e/param 1)))
                (qt/set! (find "preset-name") :text "")
                (cpp/jsynth_editor_test.key (cpp/cast cpp/long (find "preset-name")) (cpp/cast cpp/int 0x53) "s" true)

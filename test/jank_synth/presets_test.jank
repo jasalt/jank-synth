@@ -36,6 +36,14 @@
     (check "listed after save" (some #{"test-roundtrip"} (presets/list-presets)))
     (check "deleted" (presets/delete-preset! "test-roundtrip"))
     (check "gone" (not (some #{"test-roundtrip"} (presets/list-presets)))))
+  (let [p {:voices 3 :voice [:osc {}] :chain [[:adsr {}]] :fx [[:delay {}] [:limiter {}]]}]
+    (presets/save-preset! "test-poly" p)
+    (check "poly/fx round trip" (= p (presets/load-preset "test-poly")))
+    (check "layout of saved file"
+           (= (str "{:voices 3\n :voice [:osc {}]\n :chain [[:adsr {}]]\n"
+                   " :fx [[:delay {}]\n      [:limiter {}]]}\n")
+              (presets/render-edn p)))
+    (presets/delete-preset! "test-poly"))
   (let [p {:voice [:osc {}]}]
     (presets/save-preset! "test-single" p)
     (check "single-node voice round trip" (= p (presets/load-preset "test-single")))

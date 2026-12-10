@@ -25,7 +25,7 @@
 (defn- validation-tests []
   (rejects "not a map" [:osc] (fn [m d] (str/includes? m "map")))
   (rejects "no voice" {:chain []} (fn [m d] (str/includes? m ":voice")))
-  (rejects "unknown key" {:voice [:osc] :fx []} (fn [m d] (= [:fx] (:keys d))))
+  (rejects "unknown key" {:voice [:osc] :reverb []} (fn [m d] (= [:reverb] (:keys d))))
   (rejects "unknown node" {:voice [:osc] :chain [[:reverb {}]]}
            (fn [m d] (and (= [:chain 0] (:path d)) (= :reverb (:type d)))))
   (rejects "source in chain" {:voice [:osc] :chain [[:osc {}]]} (fn [m d] (= :source (:role d))))
@@ -39,6 +39,18 @@
            (fn [m d] (= [:chain 0] (:path d))))
   (rejects "duplicate id" {:voice [[:osc {:id :a}] [:osc {:id :a}]]} (fn [m d] (= :a (:id d))))
   (rejects "bad node shape" {:voice [:osc] :chain [[:svf 1 2]]} (fn [m d] (= [:chain 0] (:path d))))
+  (rejects "voices range" {:voices 0 :voice [:osc]} (fn [m d] (= [:voices] (:path d))))
+  (rejects "voices type" {:voices 2.5 :voice [:osc]} (fn [m d] (= 2.5 (:value d))))
+  (rejects "poly needs a gate" {:voices 4 :voice [:osc] :chain [[:svf]]} (fn [m d] (= 4 (:voices d))))
+  (rejects "adsr in fx" {:voice [:osc] :fx [[:adsr]]} (fn [m d] (= [:fx 0] (:path d))))
+  (rejects "limiter in chain with fx" {:voice [:osc] :chain [[:limiter]] :fx [[:delay]]}
+           (fn [m d] (= [:chain 0] (:path d))))
+  (rejects "fx not a vector" {:voice [:osc] :fx [:delay]} (fn [m d] (= [:fx 0] (:path d))))
+  (check "limiter at end of chain is fx"
+         (= [:voice :fx] (mapv :place (c/validate {:voice [:osc] :chain [[:limiter]]}))))
+  (check "fx section placed"
+         (= [:voice :voice :fx :fx] (mapv :place (c/validate {:voice [:osc] :chain [[:adsr]]
+                                                              :fx [[:delay] [:limiter]]}))))
   (check "single voice node accepted" (= 1 (count (c/validate {:voice [:osc {}]}))))
   (check "ids numbered"
          (= [:osc :osc-2 :lead] (mapv :id (c/validate {:voice [[:osc] [:osc] [:osc {:id :lead}]]})))))
@@ -47,17 +59,21 @@
   (let [nodes (c/validate {:voice [:osc {:detune 7}] :chain [[:svf {:cutoff 800}]]})
         lo0 (c/layout nodes 0)
         lo1 (c/layout nodes 1)]
-    (check "bank 0 slots from 8" (= 8 (apply min (vals (:slots lo0)))))
-    (check "bank 1 slots from 136" (= 136 (apply min (vals (:slots lo1)))))
+    (check "bank 0 slots from 64" (= 64 (apply min (vals (:slots lo0)))))
+    (check "bank 1 slots from 288" (= 288 (apply min (vals (:slots lo1)))))
     (check "value placed" (= 800 (get (:values lo0) (get (:slots lo0) [:svf :cutoff]))))
     (check "default filled" (= 0.2 (get (:values lo0) (get (:slots lo0) [:svf :res]))))
     (check "static params get no slot" (nil? (get (:slots lo0) [:osc :shape]))))
-  (let [s #(c/structure (c/validate %))]
+  (let [s #(c/structure (c/analyse %))]
     (check "live values don't change structure"
            (= (s {:voice [:osc {:detune 1}] :chain [[:svf {:cutoff 100}]]})
               (s {:voice [:osc {:detune 5}] :chain [[:svf {:cutoff 900}]]})))
     (check "static values change structure"
            (not= (s {:voice [:osc {:shape :saw}]}) (s {:voice [:osc {:shape :square}]})))
+    (check "voice count changes structure"
+           (not= (s {:voice [:osc] :chain [[:adsr]]}) (s {:voices 2 :voice [:osc] :chain [[:adsr]]})))
+    (check "section changes structure"
+           (not= (s {:voice [:osc] :chain [[:delay]]}) (s {:voice [:osc] :fx [[:delay]]})))
     (check "node order changes structure"
            (not= (s {:voice [:osc] :chain [[:svf] [:overdrive]]})
                  (s {:voice [:osc] :chain [[:overdrive] [:svf]]})))))
@@ -70,8 +86,10 @@
     (check "static value inlined" (str/includes? src "WAVE_POLYBLEP_SQUARE"))
     (check "svf mode output" (str/includes? src "x = n_svf.High();"))
     (check "live param read from slot" (re-find #"n_svf\.SetFreq\(fminf\(p\[\d+\]" src))
-    (check "limiter after loop" (> (str/index-of src "n_limiter.ProcessBlock")
-                                   (str/index-of src "out[i] = x;")))
+    (check "limiter after voices" (> (str/index-of src "n_limiter.ProcessBlock")
+                                     (str/index-of src "voices_[k].render")))
+    (check "limiter not per voice" (< (str/index-of src "};\n  voice_t voices_[1];")
+                                      (str/index-of src "daisysp::Limiter n_limiter;")))
     (check "registers itself" (str/includes? src "register_type<cg_test>(\"cg_test\")"))
     (check "no unfilled placeholders" (not (re-find #"\{[a-z]+\}" src)))))
 
@@ -119,6 +137,48 @@
     (check "adsr releases to silence" (< peak 0.001)))
   (synth/note-on! 57 1.0)
   (check "adsr retriggers" (> (:peak (e/render! 4800)) 0.5)))
+
+(defn- poly-tests []
+  (let [p {:voices 4 :voice [:osc {:shape :sine :level 0.25}]
+           :chain [[:adsr {:attack 0.001 :decay 0.001 :sustain 1 :release 0.005}]]}]
+    (synth/note-off!)
+    (render p 4800)
+    (check "poly silent before notes" (< (:peak (e/render! 4800)) 1e-4))
+    (let [v1 (synth/note-on! 60 1.0)
+          one (:rms (do (e/render! 960) (e/render! 9600)))
+          v2 (synth/note-on! 67 1.0)
+          v3 (synth/note-on! 64 1.0)
+          three (:rms (do (e/render! 960) (e/render! 9600)))]
+      (check "distinct voices" (= 3 (count (distinct [v1 v2 v3]))))
+      ;; Three uncorrelated sines: rms adds in power, ~sqrt(3) times one.
+      (check (str "three notes louder, " one " -> " three) (< 1.5 (/ three one) 1.9))
+      (synth/note-off! 67)
+      (let [two (:rms (do (e/render! 960) (e/render! 9600)))]
+        (check (str "release one of three, " two) (< 1.25 (/ two one) 1.6)))
+      (check "same note reuses its voice" (= v1 (synth/note-on! 60 1.0)))
+      (synth/note-off!)
+      (e/render! 4800)
+      (check "all off releases all" (< (:peak (e/render! 4800)) 1e-4))))
+  ;; Stealing: 5 notes on 4 voices takes the oldest.
+  (let [vs (mapv #(synth/note-on! % 1.0) [60 62 64 65])]
+    (check "4 notes, 4 voices" (= 4 (count (distinct vs))))
+    (check "5th steals the oldest" (= (first vs) (synth/note-on! 67 1.0))))
+  (synth/note-off!)
+  ;; Free voices are reused least-recently-used first.
+  (let [a (synth/note-on! 60) _ (synth/note-off! 60)
+        b (synth/note-on! 62)]
+    (check "released voice not reused first" (not= a b)))
+  (synth/note-off!)
+  ;; FX run once: a delay in :fx is one member, not one per voice.
+  (let [src (:source (c/compile-patch {:voices 3 :voice [:osc] :chain [[:adsr]] :fx [[:delay]]} "fx_test" 0))]
+    (check "voice array" (str/includes? src "voice_t voices_[3];"))
+    (check "delay outside voice_t" (> (str/index-of src "daisysp::DelayLine<float, 96000> n_delay;")
+                                      (str/index-of src "voice_t voices_[3];"))))
+  (let [{:keys [peak finite?]} (do (synth/note-on! 60)
+                                   (render {:voices 3 :voice [:osc] :chain [[:adsr]]
+                                            :fx [[:delay] [:limiter]]} 9600))]
+    (check "poly fx renders" (and finite? (> peak 0.1) (<= peak 1.01))))
+  (synth/note-off!))
 
 (defn- live-tests []
   (let [p {:voice [:osc {:shape :sine :level 0.5}] :chain [[:svf {:cutoff 2000}]]}
@@ -169,6 +229,7 @@
   (layout-tests)
   (codegen-tests)
   (audio-tests)
+  (poly-tests)
   (live-tests)
   (error-tests)
   (if (empty? @failures)
