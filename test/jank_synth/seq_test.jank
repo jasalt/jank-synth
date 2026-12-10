@@ -90,7 +90,13 @@
   (seq/stop!)
   (e/render! 4800)
   (check "stop releases" (< (:peak (e/render! 4800)) 0.01))
-  (check "not playing" (not (seq/playing?))))
+  (check "not playing" (not (seq/playing?)))
+  ;; Stopped, the voices belong to the keyboard again (the editor's tracks
+  ;; cover voices 0..3, so this used to silence every played note).
+  (synth/note-on! 60 1.0)
+  (e/render! 960)
+  (check "keyboard plays after stop" (> (:peak (e/render! 4800)) 0.2))
+  (synth/note-off!))
 
 (defn -main [& _]
   (validation-tests)

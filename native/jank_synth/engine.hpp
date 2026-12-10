@@ -153,9 +153,19 @@ namespace jsynth
       if(step >= 0) pos += m;
     }
 
-    // Overwrite the note slots of voices owned by tracks.
-    void apply(float *pv) const
+    // Overwrite the note slots of voices owned by tracks. Stopped, the
+    // sequencer leaves voices to the keyboard (begin() already closed its
+    // gates, so a playing note was released before ownership ends).
+    bool owns{ false };
+    void apply(float *pv)
     {
+      if(step < 0)
+      {
+        // Hand back once: one more block with the gates closed.
+        if(!owns) return;
+        owns = false;
+      }
+      else owns = true;
       for(int t = 0; t < seq_tracks; ++t)
       {
         int const v = voice[t].load(std::memory_order_relaxed);
