@@ -260,3 +260,9 @@ and keep C++ helpers that several namespaces use in `native/`.
 target builds that target, not the one you expect (the export test once
 wrote into the same dir as `./run export-clap`). The test now exports
 into `target/export/test-<label>`.
+
+### Don't name a local `var`
+
+`(let [var (fn [id] ...)] (var x))` calls the `var` special form, not
+the local: "This `ns/x` cannot be resolved as a var". The same goes for
+other special forms (`fn`, `do`, `if`, `let`, `quote`, `throw`, `new`).
