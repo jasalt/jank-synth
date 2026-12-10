@@ -21,9 +21,9 @@
             [jank-synth.presets :as presets])
   (:include "jank_qt/native.hpp" "cmath" "QScrollArea"))
 
-;; :error last error, :octave keyboard octave, :held MIDI note held,
+;; :error last error, :octave keyboard octave, :held {key note} held,
 ;; :scope samples, :source-for patch whose C++ is shown.
-(defonce view-state (atom {:error nil :octave 4 :held nil :scope []}))
+(defonce view-state (atom {:error nil :octave 4 :held {} :scope []}))
 
 (defn- report!
   "Run f; show its error in the editor instead of throwing."
@@ -43,7 +43,8 @@
 
 (defn- with-sections [p]
   (let [v (:voice p)]
-    (assoc p :voice (if (keyword? (first v)) [v] (vec v)) :chain (vec (:chain p)))))
+    (cond-> (assoc p :voice (if (keyword? (first v)) [v] (vec v)) :chain (vec (:chain p)))
+      (contains? p :fx) (update :fx vec))))
 
 (defn remove-node [p section i]
   (let [p (with-sections p)
@@ -59,15 +60,41 @@
       p)))
 
 (defn add-node
-  "Sources go to :voice; others to :chain, before any :post nodes."
+  "Sources go to :voice. Others go to :chain, or to :fx when the patch has
+   one and the node doesn't use note state; post nodes go to the end of
+   the last section, others before any post nodes."
   [p type]
-  (let [p (with-sections p)]
-    (if (= :source (:role (nodes/node type)))
-      (update p :voice conj [type {}])
-      (let [chain (:chain p)
-            k (or (first (keep-indexed #(when (= :post (:role (nodes/node (first %2)))) %1) chain))
-                  (count chain))]
-        (assoc p :chain (vec (concat (subvec chain 0 k) [[type {}]] (subvec chain k))))))))
+  (let [p (with-sections p)
+        role (:role (nodes/node type))
+        section (cond (= :source role) :voice
+                      (and (seq (:fx p)) (not (nodes/uses-note? type))) :fx
+                      :else :chain)
+        section (if (and (= :post role) (seq (:fx p))) :fx section)
+        v (get p section)
+        k (if (or (= :source role) (= :post role))
+            (count v)
+            (or (first (keep-indexed #(when (= :post (:role (nodes/node (first %2)))) %1) v))
+                (count v)))]
+    (assoc p section (vec (concat (subvec v 0 k) [[type {}]] (subvec v k))))))
+
+(defn- post? [node] (= :post (:role (nodes/node (first node)))))
+
+(defn move-to-fx
+  "Move a node between :chain and :fx (end of :chain / start of :fx). Post
+   nodes (limiter) follow to the end of whichever section is last."
+  [p section i]
+  (let [p (with-sections p)
+        p (update p :fx #(vec (or % [])))
+        node (get-in p [section i])
+        p (remove-node p section i)
+        p (if (= section :chain)
+            (update p :fx #(vec (cons node %)))
+            (update p :chain conj node))
+        posts (filter post? (concat (:chain p) (:fx p)))
+        p (-> p (update :chain #(vec (remove post? %))) (update :fx #(vec (remove post? %))))]
+    (if (seq (:fx p))
+      (update p :fx into posts)
+      (-> p (update :chain into posts) (dissoc :fx)))))
 
 ;; ---- param value <-> slider position -----------------------------------------
 
@@ -138,13 +165,36 @@
       [:QLabel {:text (or doc "") :stretch 1 :word-wrap true}]
       (button "↑" "up" #(move-node % section i -1))
       (button "↓" "down" #(move-node % section i 1))
+      (when (and (not= :voice section) (not= :post (:role (nodes/node type))))
+        (button (if (= :fx section) "V" "FX")
+                "fx" #(move-to-fx % section i)))
       (button "✕" "remove" #(remove-node % section i))]
      (for [k (nodes/param-keys type)] (param-row node k))]))
 
+(def section-titles
+  {:voice "Voice sources (per voice, summed)"
+   :chain "Voice chain (per voice)"
+   :fx "FX (once, on the sum of all voices)"})
+
 (defn nodes-view []
-  [:QWidget {:layout [:vbox {:spacing 6 :margins 2}]}
-   (for [n (:nodes (:layout @synth/state))] (node-panel n))
-   [:QWidget {:key "spacer" :stretch 1}]])
+  (let [{:keys [nodes voices]} (:layout @synth/state)
+        by-section (group-by :section nodes)]
+    [:QWidget {:layout [:vbox {:spacing 6 :margins 2}]}
+     [:QWidget {:key "voices" :layout [:hbox {:margins 0}]}
+      [:QLabel {:text "Voices"}]
+      [:QSpinBox {:object-name "voices" :minimum 1 :maximum 16 :value (or voices 1)
+                  :on {:value-changed (fn [k]
+                                        (when (not= k (synth/voice-count))
+                                          (edit! #(assoc % :voices k))))}}]
+      [:QLabel {:key "hint" :stretch 1
+                :text "More than one voice needs an adsr in the voice chain."}]]
+     (for [section [:voice :chain :fx]
+           :let [ns (get by-section section)]
+           :when (or (seq ns) (not= :fx section))]
+       [:QWidget {:key (name section) :layout [:vbox {:spacing 6 :margins 0}]}
+        [:QLabel {:text (get section-titles section) :style-sheet "font-weight: bold"}]
+        (for [n ns] (node-panel n))])
+     [:QWidget {:key "spacer" :stretch 1}]]))
 
 ;; ---- scope and keyboard ------------------------------------------------------
 
@@ -177,12 +227,13 @@
       (and semi (= type :key-press))
       (let [note (+ (* 12 (inc (:octave @view-state))) semi)]
         (synth/note-on! note 0.9)
-        (swap! view-state assoc :held note)
+        ;; Remember the note per key: the octave may change while held.
+        (swap! view-state assoc-in [:held t] note)
         true)
       (and semi (= type :key-release))
-      (do (when (= (:held @view-state) (+ (* 12 (inc (:octave @view-state))) semi))
-            (synth/note-off!)
-            (swap! view-state assoc :held nil))
+      (do (when-let [note (get-in @view-state [:held t])]
+            (synth/note-off! note)
+            (swap! view-state update :held dissoc t))
           true)
       (and (= type :key-press) (#{"z" "x"} t))
       (do (swap! view-state update :octave #(max 0 (min 8 (+ % (if (= t "z") -1 1)))))
