@@ -149,6 +149,17 @@ inline bool save(long long id, char const *path) {
           ;; C++ view.
           #(qt/set! (find "show-source") :checked true)
           #(check "source shown" (re-find #"LadderFilter" (str (qt/get (find "source") :plain-text))))
+          ;; Modulation: add an LFO (aims at the ladder cutoff), retarget it.
+          #(do (qt/set! (find "add-type") :current-text "lfo")
+               (click! (find "add")))
+          #(do (check "lfo added, aimed at ladder cutoff"
+                      (= [[:lfo {:to [:ladder :cutoff]}]] (:mod (synth/patch))))
+               (check "lfo panel" (find "node-lfo"))
+               (check "target button checked" (qt/get (find "to-lfo-ladder-cutoff") :checked))
+               (click! (find "to-lfo-ladder-res")))
+          #(do (check "retargeted to res" (= [:ladder :res] (get-in (synth/patch) [:mod 0 1 :to])))
+               (click! (find "remove-lfo")))
+          #(check "lfo removed" (not (contains? (synth/patch) :mod)))
           ;; Sequencer grid: toggle a cell, play, stop.
           #(do (check "grid cell reflects pattern" (qt/get (find "seq-0-4") :checked))
                (click! (find "seq-1-2")))
@@ -163,6 +174,11 @@ inline bool save(long long id, char const *path) {
                (click! (find "seq-1-2")))
           #(do (check "stopped" (not (seq/playing?)))
                (check "cell toggled off" (not (contains? (get-in @ui/grid [:rows 1 :on]) 2))))
+          #(do (qt/set! (find "presets") :current-text "wobble")
+               (click! (find "load")))
+          #(do (check "wobble loaded with mods" (= 3 (count (:mod (synth/patch)))))
+               (check "mod panels" (every? find ["node-lfo" "node-env" "node-pwm"]))
+               (qt/set! (find "show-source") :checked false))
           #(check "screenshot" (cpp/jsynth_editor_test.save (cpp/cast cpp/long @win) "target/editor.png"))
           #(check "no xruns" (zero? (:xruns (e/stats)))))))
       {:on-error :quit})

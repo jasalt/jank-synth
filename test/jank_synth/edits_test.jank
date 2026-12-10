@@ -1,0 +1,49 @@
+(ns jank-synth.edits-test
+  "The editor's pure patch edits (jank-synth.ui add/remove/move), especially
+   with modulators: every result must still validate, and a modulator must
+   keep pointing at the same node."
+  (:require [jank-synth.compile :as c]
+            [jank-synth.ui :as ui]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+(defn- valid? [p] (try (c/validate p) true (catch cpp/jank.runtime.object_ref _ false)))
+(defn- types [v] (mapv first v))
+
+(def p {:voices 2 :voice [[:osc] [:osc {:detune 7}]] :chain [[:svf {}] [:adsr {}]]
+        :mod [[:lfo {:to [:osc-2 :level]}] [:lfo {:to [:svf :cutoff]}]]})
+
+(defn -main [& _]
+  ;; Removing the first osc would renumber :osc-2 to :osc; ids get pinned.
+  (let [q (ui/remove-node p :voice 0)]
+    (check "remove keeps mod target valid" (valid? q))
+    (check "remaining osc keeps its id" (= :osc-2 (get-in q [:voice 0 1 :id])))
+    (check "its modulator survives" (= [:osc-2 :level] (get-in q [:mod 0 1 :to]))))
+  (let [q (ui/remove-node p :chain 0)]
+    (check "removing a target drops its modulators"
+           (= [[:osc-2 :level]] (mapv #(:to (second %)) (:mod q))))
+    (check "still valid" (valid? q)))
+  (let [q (ui/remove-node {:voice [:osc] :chain [[:svf]] :mod [[:lfo {:to [:svf :cutoff]}]]} :chain 0)]
+    (check "last modulator gone drops :mod" (not (contains? q :mod))))
+  (let [q (ui/move-node p :voice 1 -1)]
+    (check "move keeps ids" (= [:osc-2 :osc] (mapv #(get-in % [1 :id]) (:voice q))))
+    (check "move valid" (valid? q)))
+  (check "remove a modulator" (= 1 (count (:mod (ui/remove-node p :mod 0)))))
+  ;; Adding modulators picks a sensible target.
+  (let [q (ui/add-node p :env)]
+    (check "env added to :mod, aimed at svf cutoff" (= [:svf :cutoff] (get-in q [:mod 2 1 :to])))
+    (check "valid" (valid? q)))
+  (check "lfo on a bare osc aims at level"
+         (= [:osc :level] (get-in (ui/add-node {:voice [:osc]} :lfo) [:mod 0 1 :to])))
+  (check "lfo aimed at fx when that's all there is"
+         (valid? (ui/add-node {:voice [:osc] :fx [[:chorus]]} :lfo)))
+  ;; Without modulators patches are left as written (no pinned ids).
+  (check "no pinning without mods"
+         (= [[:osc {:detune 7}]] (:voice (ui/remove-node {:voice [[:osc] [:osc {:detune 7}]]} :voice 0))))
+  ;; Chain/fx moves still work.
+  (let [q (ui/move-to-fx {:voice [:osc] :chain [[:svf] [:delay] [:limiter]]} :chain 1)]
+    (check "move-to-fx" (and (= [:svf] (types (:chain q))) (= [:delay :limiter] (types (:fx q))))))
+  (if (empty? @failures)
+    (println "editor edits with modulators passed")
+    (do (doseq [f @failures] (println "FAILED:" f))
+        (cpp/exit 1))))
