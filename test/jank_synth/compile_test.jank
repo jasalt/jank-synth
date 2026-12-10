@@ -55,6 +55,37 @@
   (check "ids numbered"
          (= [:osc :osc-2 :lead] (mapv :id (c/validate {:voice [[:osc] [:osc] [:osc {:id :lead}]]})))))
 
+(defn- mod-validation-tests []
+  (let [base {:voice [:osc] :chain [[:svf {}] [:adsr {}]] :fx [[:tremolo {}] [:limiter {}]]}]
+    (rejects "mod without :to" (assoc base :mod [[:lfo {}]]) (fn [m d] (= [:mod 0] (:path d))))
+    (rejects "mod to unknown node" (assoc base :mod [[:lfo {:to [:ladder :cutoff]}]])
+             (fn [m d] (and (= [:mod 0] (:path d)) (some #{:svf} (:nodes d)))))
+    (rejects "mod to static param" (assoc base :mod [[:lfo {:to [:svf :mode]}]])
+             (fn [m d] (some #{:cutoff} (:live d))))
+    (rejects "mod to post node" (assoc base :mod [[:lfo {:to [:limiter :gain]}]])
+             (fn [m d] (str/includes? m "per block")))
+    (rejects "env on fx param" (assoc base :mod [[:env {:to [:tremolo :depth]}]])
+             (fn [m d] (str/includes? m "follows notes")))
+    (rejects "mod to mod" (assoc base :mod [[:lfo {:to [:svf :cutoff]}] [:lfo {:to [:lfo :rate]}]])
+             (fn [m d] (= [:mod 1] (:path d))))
+    (rejects "lfo in chain" {:voice [:osc] :chain [[:lfo {:to [:osc :level]}]]}
+             (fn [m d] (= :mod (:role d))))
+    (rejects ":to on a non-mod" {:voice [:osc {:to [:osc :level]}]} (fn [m d] (= [:voice 0] (:path d))))
+    (rejects "mod amount range" (assoc base :mod [[:lfo {:to [:svf :cutoff] :amount 2}]])
+             (fn [m d] (= :amount (:param d))))
+    (check "mod placement follows target"
+           (= {:lfo :voice :lfo-2 :fx}
+              (into {} (for [n (c/validate (assoc base :mod [[:lfo {:to [:svf :cutoff]}]
+                                                             [:lfo {:to [:tremolo :depth]}]]))
+                             :when (= :mod (:section n))]
+                         [(:id n) (:place n)]))))
+    (check "mod amount is a live param (no recompile)"
+           (= (c/structure (c/analyse (assoc base :mod [[:lfo {:to [:svf :cutoff] :amount 0.1}]])))
+              (c/structure (c/analyse (assoc base :mod [[:lfo {:to [:svf :cutoff] :amount 0.9}]])))))
+    (check "mod target changes structure"
+           (not= (c/structure (c/analyse (assoc base :mod [[:lfo {:to [:svf :cutoff]}]])))
+                 (c/structure (c/analyse (assoc base :mod [[:lfo {:to [:svf :res]}]])))))))
+
 (defn- layout-tests []
   (let [nodes (c/validate {:voice [:osc {:detune 7}] :chain [[:svf {:cutoff 800}]]})
         lo0 (c/layout nodes 0)
@@ -203,6 +234,66 @@
     (check "poly fx renders" (and finite? (> peak 0.1) (<= peak 1.01))))
   (synth/note-off!))
 
+(defn- window-rms
+  "rms of each w-sample window of s."
+  [s w]
+  (for [i (range 0 (- (count s) w -1) w)]
+    (let [xs (subvec s i (+ i w))]
+      (cpp/std.sqrt (cpp/cast cpp/double (/ (reduce + (map #(* % %) xs)) w))))))
+
+(defn- mod-tests []
+  (synth/note-off!)
+  (synth/note-on! 69 1.0)
+  ;; Unmodulated sine: steady level.
+  (let [flat {:voice [:osc {:shape :sine :level 0.5}]}]
+    (render flat 4800)
+    (e/render! 48000)
+    (let [ws (window-rms (e/offline-samples 0 48000) 2400)]
+      (check (str "unmodulated steady: " (apply min ws) ".." (apply max ws))
+             (< (- (apply max ws) (apply min ws)) 0.01))))
+  ;; LFO at 2 Hz, amount 0.5 of level's 0..1 range: level swings 0..1, so
+  ;; the windowed rms goes from ~0 to ~0.7 and back twice a second.
+  (let [p {:voice [:osc {:shape :sine :level 0.5}]
+           :mod [[:lfo {:to [:osc :level] :rate 2 :amount 0.5}]]}]
+    (render p 4800)
+    (e/render! 48000)
+    (let [ws (window-rms (e/offline-samples 0 48000) 1200)
+          lo (apply min ws) hi (apply max ws)
+          ;; Count passes upward through the middle: one per LFO cycle.
+          ups (count (filter (fn [[a b]] (and (< a 0.35) (>= b 0.35))) (partition 2 1 ws)))]
+      (check (str "lfo sweeps level: rms " lo ".." hi) (and (< lo 0.08) (> hi 0.6)))
+      (check (str "lfo at 2 Hz: " ups " cycles in 1 s") (<= 1 ups 3)))
+    ;; :amount is live: zero it and the sweep stops, with no recompile.
+    (let [compiles (:compiles @synth/state)]
+      (synth/set! :lfo :amount 0)
+      (e/render! 960)
+      (e/render! 24000)
+      (let [ws (window-rms (e/offline-samples 0 24000) 1200)]
+        (check "amount 0 stops the sweep" (< (- (apply max ws) (apply min ws)) 0.01))
+        (check "amount change didn't recompile" (= compiles (:compiles @synth/state))))))
+  ;; Env with negative amount: loud on the attack, then down to
+  ;; level 0.8 - 0.6 * sustain 0.5 = 0.5.
+  (let [p {:voice [:osc {:shape :sine :level 0.8}]
+           :mod [[:env {:to [:osc :level] :attack 0.001 :decay 0.05 :sustain 0.5 :amount -0.6}]]}]
+    (render p 960)
+    (synth/note-on! 69 1.0)
+    (e/render! 24000)
+    (let [ws (window-rms (e/offline-samples 0 24000) 480)
+          start (nth ws 0) settled (last ws)]
+      (check (str "env dips level at onset: " start) (< start 0.4))
+      (check (str "env settles at level 0.5: " settled) (< 0.3 settled 0.4))))
+  ;; Modulating a log-scaled param (cutoff) and an fx param renders fine.
+  (let [{:keys [finite? peak]}
+        (render {:voices 2 :voice [:osc] :chain [[:svf {:cutoff 400}] [:adsr {}]]
+                 :fx [[:tremolo {}] [:limiter {}]]
+                 :mod [[:lfo {:to [:svf :cutoff] :amount 0.8 :rate 5}]
+                       [:env {:to [:svf :cutoff] :amount 0.5}]
+                       [:lfo {:to [:tremolo :depth] :id :wobble}]]}
+                9600)]
+    (check (str "filter + fx modulation renders, peak " peak) (and finite? (< 0.01 peak 1.01))))
+  (check "mod in source" (str/includes? (synth/source) "jsynth::mod_log(p["))
+  (synth/note-off!))
+
 (defn- live-tests []
   (let [p {:voice [:osc {:shape :sine :level 0.5}] :chain [[:svf {:cutoff 2000}]]}
         r1 (synth/load-patch! p)
@@ -249,10 +340,12 @@
 
 (defn -main [& _]
   (validation-tests)
+  (mod-validation-tests)
   (layout-tests)
   (codegen-tests)
   (audio-tests)
   (poly-tests)
+  (mod-tests)
   (live-tests)
   (error-tests)
   (if (empty? @failures)
