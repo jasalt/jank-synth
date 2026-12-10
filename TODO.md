@@ -95,4 +95,13 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 
 ## M4
 
-See PLAN.md.
+- [x] `export.jank`: patch -> CMake CLAP project (generated C++, param
+      header, embedded samples, fixed wrapper `native/clap/clap_plugin.cpp`)
+- [x] `./run export-clap <preset> [name]`
+- [x] test: plugin and live engine render the same notes/automation to 1e-5
+      (acid, poly with stealing + mod + fx, struck string, granular)
+- [x] clap-validator passes (run by the test when installed)
+- [ ] clap-wrapper for VST3/AU
+- [ ] export the step sequencer pattern (host transport sync)
+- [ ] plugin GUI (none now; hosts show generic param sliders)
+- [ ] try in a real host (Bitwig/Reaper): needs the user

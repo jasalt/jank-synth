@@ -270,3 +270,39 @@ AOT caught a dependency the JIT run hid: `samples.jank` used the C++
 directory lister defined by a `cpp/raw` in `presets.jank`, which only
 resolved when presets happened to be loaded first. The lister now lives in
 `samples.cpp`.
+
+## M4: CLAP export
+
+`export.jank` writes a CMake project around the patch's generated C++, the
+same text the live engine compiles, so the plugin and the editor run the
+same DSP. The wrapper (`native/clap/clap_plugin.cpp`) copies what the engine
+does around a patch: the param array layout (note slots, then live params),
+processing in 256-sample chunks split at events, the output gain, and voice
+allocation ported from `core/pick-voice`. Embedded samples are written as
+hex float literals (`%a`), so they are exact; `0f` isn't a valid literal.
+
+Plugin and engine outputs match to 1e-5 (in practice bit for bit) for four
+patches. Two things had to line up for that:
+
+- Generated voices arm note detection on their first render, so the
+  plugin runs a zero-length `process` right after `init`, as the engine's
+  first block does.
+- Free-running oscillators carry phase from before the first note. A
+  fresh plugin has pitch 0 (440 Hz default) in every voice, while the
+  engine kept the previous test's pitches; the test zeroes the note slots.
+
+clap-validator found three real bugs, all fixed:
+
+- **A crash in DaisySP's GranularPlayer.** It reads
+  `sample[(uint32_t)(idxSpeed + idxTransp)]` and wraps only upward. When
+  speed is above the transposition ratio, the transposition phasor runs
+  backwards, the sum goes negative and the index becomes ~4e9. The live
+  editor could hit it too (speed slider at 4). `jsynth::granular_player`
+  in `patch.hpp` is a copy with a two-way wrap; otherwise unchanged.
+- **State didn't round-trip**: loaded values weren't reported. The plugin
+  now calls the host's `params.rescan(VALUES)` after loading.
+- **Any bytes loaded as state.** State now starts with a magic line and
+  `load` rejects anything else.
+
+Exported plugins compile all of DaisySP (about a minute) and are about
+280–480 KB.

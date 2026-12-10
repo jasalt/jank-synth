@@ -13,12 +13,12 @@ for jank.
 [Screencast_20261210_001618.webm](https://github.com/user-attachments/assets/9caf0b98-aec0-49f5-a76c-456b8e0e3931)
 
 
-**Status: prototype (milestones M0–M2 and part of M3 of
+**Status: prototype (milestones M0–M3 and CLAP export from M4 of
 [PLAN.md](PLAN.md)).** Patches are jank data compiled to C++ at runtime. A
-patch editor, polyphony, 25 node types, LFO/envelope modulation,
-MIDI input, a step sequencer, presets,
+patch editor, polyphony, 27 node types, modulation, a granular player,
+MIDI input, a step sequencer, CLAP plugin export, presets,
 undo and a computer-keyboard piano work and are tested headless. Tested on
-Fedora 44 with PipeWire. Parallel paths and plugin export are next. See [TODO.md](TODO.md).
+Fedora 44 with PipeWire. Parallel paths are next. See [TODO.md](TODO.md).
 
 ## Requirements
 
@@ -249,6 +249,32 @@ CC 123 releases every note. Pitch bend and program change reach handlers
 registered with `midi/on-event!`. Without `/dev/snd/seq` (some containers)
 the editor runs without MIDI and says so in the status line.
 
+## Export as a CLAP plugin
+
+A patch can be exported as a CLAP instrument that runs without jank:
+
+```sh
+devenv shell -- ./run export-clap acid "Acid Bass"
+cp target/export/acid/build/acid_bass.clap ~/.clap/
+```
+
+or from the REPL, `(export/clap! patch "target/export/mine" {:name "Mine"})`
+then `(export/build! *1)`. The project in `target/export/<name>/` holds the
+generated patch C++ (the same source the live engine compiles), a header
+with its params, the fixed wrapper `native/clap/clap_plugin.cpp` and a
+`CMakeLists.txt` that compiles DaisySP from `vendor/`. Live params become
+automatable plugin params with the patch's values as defaults; static
+params are baked in. Samples the patch reads are embedded. Notes come in as
+CLAP or MIDI events, voices are allocated as in the editor, and the plugin
+state saves param values.
+
+The export test builds plugins for several patches and renders the same
+notes and automation through the plugin (with a small host,
+`native/clap/clap_render.cpp`) and the live engine: they match to 1e-5. If
+[clap-validator](https://github.com/free-audio/clap-validator) is on `PATH`
+(or `CLAP_VALIDATOR` is set) the test runs it too; all its applicable tests
+pass. VST3/AU via clap-wrapper isn't done.
+
 ## The M0 spike
 
 `./run spike` (or `./dev spike`) is the first prototype: one hand-written
@@ -389,18 +415,21 @@ multi-line forms fail there.
 ## Layout
 
 ```
-examples/jank_synth/  editor, spike, demo, soak, recompile_bench, dev_*
+examples/jank_synth/  editor, spike, demo, soak, recompile_bench, export_clap, dev_*
 native/jank_synth/    engine.hpp, patch.hpp, registry.cpp, samples.cpp, midi.cpp
-src/jank_synth/       engine, nodes, compile, core, presets, samples, seq, midi, ui
+native/clap/          clap_plugin.cpp (exported plugin wrapper), clap_render.cpp (test host)
+src/jank_synth/       engine, nodes, compile, core, presets, samples, seq, midi, export, ui
 patches/              EDN presets
 samples/              WAVs loaded at editor start (granular player)
-test/jank_synth/      engine, spike, compile, presets, editor, edits, seq, midi, samples tests
+test/jank_synth/      engine, spike, compile, presets, editor, edits, seq, midi, samples, export tests
 docs/                 findings.md (measurements), gotchas.md (pitfalls)
 vendor/DaisySP        submodule
+vendor/clap           submodule (CLAP headers, MIT)
 scripts/env.sh        compiler flags; builds target/*.so
 ```
 
 ## License
 
-DaisySP is MIT licensed (`vendor/DaisySP/LICENSE`). The LGPL parts of DaisySP
+DaisySP is MIT licensed (`vendor/DaisySP/LICENSE`), as are the CLAP headers
+(`vendor/clap/LICENSE`). The LGPL parts of DaisySP
 (`DaisySP-LGPL`) are deliberately not used.

@@ -245,3 +245,18 @@ inside it called the string ("Invalid call to `persistent_string` with
 
 No inline flags: `#"(?i:wav)"` is a parse error ("Invalid '(?...)'
 zero-width assertion"). Spell case-insensitivity out (`[wW][aA][vV]`).
+
+### A test run in JIT can hide a missing require
+
+`samples.jank` called a C++ helper defined by a `cpp/raw` in
+`presets.jank`. In the JIT test run presets was already loaded, so it
+worked; the AOT build of another test failed ("Unable to find `presets`
+within namespace `jsynth`"). Run `./run-tests` (AOT) before committing,
+and keep C++ helpers that several namespaces use in `native/`.
+
+### Exported CLAP plugins: reuse of build directories
+
+`cmake --build` in an export dir whose `CMakeLists.txt` names a different
+target builds that target, not the one you expect (the export test once
+wrote into the same dir as `./run export-clap`). The test now exports
+into `target/export/test-<label>`.
