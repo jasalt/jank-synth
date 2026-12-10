@@ -15,7 +15,7 @@ for jank.
 
 **Status: prototype (milestones M0–M2 and part of M3 of
 [PLAN.md](PLAN.md)).** Patches are jank data compiled to C++ at runtime. A
-patch editor, polyphony, 22 DaisySP node types, LFO/envelope modulation,
+patch editor, polyphony, 24 node types, LFO/envelope modulation,
 MIDI input, a step sequencer, presets,
 undo and a computer-keyboard piano work and are tested headless. Tested on
 Fedora 44 with PipeWire. Parallel paths, a granular player and plugin
@@ -176,6 +176,8 @@ Modulators (`:mod`):
 |---|---|
 | `:lfo` | `:to [node param]`, `:shape` sine/triangle/saw/square, `:rate`, `:amount` |
 | `:env` | `:to [node param]`, `:attack`, `:decay`, `:sustain`, `:release`, `:amount`; follows the note gate |
+| `:velocity` | `:to`, `:amount`; 0 to 1 with note velocity |
+| `:keytrack` | `:to`, `:amount`; 0 at C4, ±1 five octaves away (one octave = 0.2) |
 
 ```clojure
 :mod [[:lfo {:to [:ladder :cutoff] :rate 3 :amount 0.35}]

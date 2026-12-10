@@ -77,7 +77,8 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
       live param by a fraction of its range, per voice or on the fx sum,
       32-sample sub-blocks; editor section with target buttons
 - [ ] graphs: parallel paths / mixers (e.g. two filters in parallel)
-- [ ] modulation sources: velocity, note pitch (key tracking), MIDI mod wheel
+- [x] modulation sources: velocity, key tracking
+- [ ] modulation sources: MIDI mod wheel / CC as a modulator
 - [x] more DaisySP blocks: fm, string, modal, kick, snare, hihat; chorus,
       flanger, phaser, tremolo, wavefolder, bitcrusher
 - [ ] resonator / Karplus-Strong as processors (excited by the chain input)
