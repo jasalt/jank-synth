@@ -13,6 +13,8 @@
      :steps    pattern length, 1..64 (default 16)
      :per-beat steps per beat (default 4: 16th notes)
      :gate     fraction of a step the note is held, 0..1 (default 0.5)
+     :swing    0..0.75 (default 0): even steps last 1 + swing steps and odd
+               ones 1 - swing, so off-beats land late (1/3 = triplet feel)
      :tracks   up to 8 tracks:
        :voice  patch voice the track plays (0-based, < the patch's :voices).
                Give each track its own voice. The sequencer owns that
@@ -54,10 +56,11 @@
 
 (defn normalise
   "Validate a pattern and fill defaults. Returns
-   {:bpm :steps :per-beat :gate :tracks [{:voice v :steps [[note vel]|nil ...]}]}."
+   {:bpm :steps :per-beat :gate :swing :tracks [{:voice v :steps [[note vel]|nil ...]}]}."
   [p]
-  (let [{:keys [bpm steps per-beat gate tracks]
-         :or {bpm 120 steps 16 per-beat 4 gate 0.5 tracks []}} p]
+  (let [{:keys [bpm steps per-beat gate swing tracks]
+         :or {bpm 120 steps 16 per-beat 4 gate 0.5 swing 0 tracks []}} p]
+    (when-not (and (number? swing) (<= 0 swing 0.75)) (fail ":swing must be in [0, 0.75]" {:swing swing}))
     (when-not (and (number? bpm) (< 0 bpm 1000)) (fail ":bpm must be in (0, 1000)" {:bpm bpm}))
     (when-not (and (integer? steps) (<= 1 steps max-steps))
       (fail (str ":steps must be an integer in [1, " max-steps "]") {:steps steps}))
@@ -77,13 +80,14 @@
                     tracks))
           dup (first (for [[v c] (frequencies (map :voice ts)) :when (> c 1)] v))]
       (when dup (fail (str "two tracks play voice " dup) {:voice dup}))
-      {:bpm bpm :steps steps :per-beat per-beat :gate gate :tracks ts})))
+      {:bpm bpm :steps steps :per-beat per-beat :gate gate :swing swing :tracks ts})))
 
 (defn load!
   "Write pattern p into the engine without starting or stopping it."
   [p]
-  (let [{:keys [bpm steps per-beat gate tracks] :as n} (normalise p)]
+  (let [{:keys [bpm steps per-beat gate swing tracks] :as n} (normalise p)]
     (e/seq-set-timing! bpm steps per-beat gate)
+    (e/seq-set-swing! swing)
     (dotimes [t max-tracks]
       (let [{:keys [voice] st :steps} (get tracks t)]
         (e/seq-set-voice! t (if voice voice -1))

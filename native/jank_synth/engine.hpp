@@ -66,6 +66,9 @@ namespace jsynth
   {
     std::atomic<bool> playing{ false };
     std::atomic<float> bpm{ 120.0f }, gate{ 0.5f };
+    // Swing: even steps last (1 + swing) steps, odd ones (1 - swing), so
+    // pairs keep the tempo and off-beats land late.
+    std::atomic<float> swing{ 0.0f };
     std::atomic<int> steps{ 16 }, per_beat{ 4 };
     std::atomic<int> voice[seq_tracks];         // -1: track off
     std::atomic<float> note[seq_tracks][seq_steps]; // MIDI note, < 0 rest
@@ -86,10 +89,12 @@ namespace jsynth
       for(auto &t : vel) for(auto &x : t) x.store(1.0f);
     }
 
-    double step_len(float sr) const
+    // Length of step s (its parity decides the swing).
+    double step_len(float sr, int s) const
     {
       double const b = std::max(1.0f, bpm.load(std::memory_order_relaxed));
-      return sr * 60.0 / b / std::max(1, per_beat.load(std::memory_order_relaxed));
+      double const sw = std::clamp(swing.load(std::memory_order_relaxed), 0.0f, 0.75f);
+      return sr * 60.0 / b / std::max(1, per_beat.load(std::memory_order_relaxed)) * (s % 2 == 0 ? 1.0 + sw : 1.0 - sw);
     }
 
     // Apply events due at this sample: a new step or the gate closing.
@@ -107,12 +112,11 @@ namespace jsynth
         }
         return;
       }
-      double const len = step_len(sr);
-      if(step < 0 || pos >= len)
+      if(step < 0 || pos >= step_len(sr, step))
       {
         int const n = std::clamp(steps.load(std::memory_order_relaxed), 1, seq_steps);
         // Keep the fractional remainder so tempo doesn't drift.
-        pos = step < 0 ? 0.0 : pos - len;
+        pos = step < 0 ? 0.0 : pos - step_len(sr, step);
         step = (step + 1) % n;
         for(int t = 0; t < seq_tracks; ++t)
         {
@@ -127,7 +131,7 @@ namespace jsynth
         current.store(step, std::memory_order_relaxed);
         steps_played.fetch_add(1, std::memory_order_relaxed);
       }
-      if(gate_open && pos >= len * gate.load(std::memory_order_relaxed))
+      if(gate_open && pos >= step_len(sr, step) * gate.load(std::memory_order_relaxed))
       {
         for(auto &g : st_gate) g = 0.0f;
         gate_open = false;
@@ -138,7 +142,7 @@ namespace jsynth
     int until_event(int m, float sr) const
     {
       if(!playing.load(std::memory_order_relaxed) || step < 0) return m;
-      double const len = step_len(sr);
+      double const len = step_len(sr, step);
       double next = len - pos;
       if(gate_open) next = std::min(next, len * gate.load(std::memory_order_relaxed) - pos);
       return std::clamp(int(std::ceil(next)), 1, m);
@@ -324,6 +328,7 @@ namespace jsynth
   {
     if(track >= 0 && track < seq_tracks) eng.seq.voice[track].store(v, std::memory_order_relaxed);
   }
+  inline void seq_swing(double s) { eng.seq.swing.store(float(s), std::memory_order_relaxed); }
   inline void seq_timing(double bpm, int steps, int per_beat, double gate)
   {
     eng.seq.bpm.store(float(bpm), std::memory_order_relaxed);

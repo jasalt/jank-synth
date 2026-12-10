@@ -104,6 +104,7 @@
 (defn seq-set-voice! [track v] (cpp/jsynth.seq_voice (->int track) (->int v)))
 (defn seq-set-timing! [bpm steps per-beat gate]
   (cpp/jsynth.seq_timing (->double bpm) (->int steps) (->int per-beat) (->double gate)))
+(defn seq-set-swing! [s] (cpp/jsynth.seq_swing (->double s)))
 (defn seq-current-step [] (cpp/jsynth.seq_current))
 (defn seq-steps-played [] (cpp/jsynth.seq_steps_played))
 
