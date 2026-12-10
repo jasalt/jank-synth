@@ -39,6 +39,22 @@
   (let [v (synth/get-param :svf :cutoff)]
     (check (str "cc 64 log-scaled (~570 Hz): " v) (< 500 v 650)))
   (check "patch data follows" (near? (get-in (synth/patch) [:chain 0 1 :cutoff]) (synth/get-param :svf :cutoff) 0.01))
+  ;; Learn mode: the next CC moved maps to the armed param, replacing its
+  ;; old mapping, and applies its value.
+  (midi/arm! :svf :res)
+  (check "armed" (= [:svf :res] (midi/armed)))
+  (midi/inject! :cc 5 21 127)
+  (midi/pump!)
+  (check "learned cc 21" (= 21 (midi/cc-of :svf :res)))
+  (check "disarmed after one cc" (nil? (midi/armed)))
+  (check "learned cc applies its value" (near? (synth/get-param :svf :res) 1.0 1e-6))
+  (midi/arm! :svf :res)
+  (midi/inject! :cc 0 22 0)
+  (midi/pump!)
+  (check "relearn replaces" (and (= 22 (midi/cc-of :svf :res)) (nil? (get-in @midi/config [:cc [nil 21]]))))
+  (midi/unmap! :svf :res)
+  (check "unmapped" (nil? (midi/cc-of :svf :res)))
+  (check "cutoff mapping kept" (= 74 (midi/cc-of :svf :cutoff)))
   ;; Unmapped CC 123: all notes off.
   (midi/inject! :cc 0 123 0)
   (midi/pump!)

@@ -56,6 +56,24 @@
 
 (defn forget! [cc] (swap! config update :cc #(into {} (remove (fn [[[_ c] _]] (= c cc)) %))))
 
+(defn arm!
+  "Learn mode: the next CC moved (on any channel) is mapped to live param k
+   of node id, replacing any mapping of that param. (arm! nil) cancels."
+  ([] (swap! config dissoc :armed))
+  ([id k] (swap! config assoc :armed [id k])))
+
+(defn armed [] (:armed @config))
+
+(defn cc-of
+  "The CC mapped to param k of node id, or nil."
+  [id k]
+  (first (for [[[_ c] t] (:cc @config) :when (= t [id k])] c)))
+
+(defn unmap!
+  "Remove every CC mapping of param k of node id."
+  [id k]
+  (swap! config update :cc #(into {} (remove (fn [[_ t]] (= t [id k])) %))))
+
 (defn on-event!
   "Call (f event) for every event pumped, after the built-in handling.
    Events are {:kind :channel :a :b}."
@@ -67,6 +85,10 @@
     (when node (get-in (nodes/node (:type node)) [:params k]))))
 
 (defn- handle! [{:keys [kind channel a b] :as ev}]
+  (when-let [[id k] (and (= :cc kind) (not= 123 a) (armed))]
+    (unmap! id k)
+    (learn! id k a)
+    (arm!))
   (let [{:keys [cc] want :channel} @config]
     (when (or (nil? want) (= want channel))
       (case kind
