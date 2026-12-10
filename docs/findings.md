@@ -378,3 +378,33 @@ slots, so the generated patch code doesn't change. Two details:
   state and rewrites the lock slots whenever the layout changes. The
   test checks this by restarting through the engine directly, so only
   the watch can re-aim them; with the watch disabled it fails.
+
+## Patterns in plugins
+
+The sequencer moved out of `engine.hpp` into `sequencer.hpp`, so an
+exported plugin runs exactly the same code. `export_test` renders a
+pattern (swing, locks, and keyboard notes on top) through both the plugin
+and the engine, and they match sample for sample. The plugin keeps its own
+param array untouched and gives the sequencer a per-block copy. That way
+locks and sequenced notes never leak into knob values or the state the
+plugin saves.
+
+The plugin follows the host transport. The tempo comes from the host. A
+start, or a position jump of more than 0.01 beats, calls
+`sequencer::locate(beats)`: whole step pairs are counted (swing keeps each
+pair at two unswung steps), the remainder lands in the pair's first or
+second step, and that step's notes trigger at once. The test starts the
+host at beats 0, 0.32, 1.28, 1.32 and 1.5. Under 20% swing these fall in
+steps 0, 1, 4, 5 and 6, so it checks which tracks sound and that step 5's
+locks apply.
+
+## Pitch above Nyquist turned oscillators into NaN
+
+clap-validator only ever ran on the grains export. Running it on every
+export turned up NaN in `param-fuzz-basic` for any patch with an `:osc`.
+The cause was note 125 with +48 st detune, about 190 kHz. DaisySP's
+PolyBLEP oscillator then has a phase step greater than 1, and its leaky
+integrator diverges. The live engine reached the same state, with peaks
+around 2e7 before the limiter, when a high note met detune or bend. Voice
+pitch, plus the `:osc`/`:fm` detuned frequency, is now capped at 0.45 × the
+sample rate. That cap is in the generated code, so plugins get it too.

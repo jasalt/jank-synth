@@ -116,6 +116,6 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 - [x] VST3 MIDI CC params cut from ~2100 to 131 (one MIDI channel via the
       wrapper's `clap.plugin-info-as-vst3` extension)
 - [ ] AU (macOS) via clap-wrapper
-- [ ] export the step sequencer pattern (host transport sync)
+- [x] export the step sequencer pattern (host transport: tempo, position, loops)
 - [ ] plugin GUI (none now; hosts show generic param sliders)
 - [ ] try in a real host (Bitwig/Reaper): needs the user

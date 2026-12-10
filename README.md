@@ -321,12 +321,21 @@ params are baked in. Samples the patch reads are embedded. Notes come in as
 CLAP or MIDI events, voices are allocated as in the editor, and the plugin
 state saves param values.
 
+A preset's step pattern (`:pattern`, with swing and parameter locks) is
+exported too, or pass `:pattern` to `export/clap!`. The plugin plays the
+pattern while the host transport runs: it uses the host tempo, starts at
+the host's song position (a loop or a seek jumps to the matching step), and
+stops with the transport. Keys played meanwhile take the remaining voices,
+as they do in the editor. The plugin runs the live engine's own sequencer
+(`native/jank_synth/sequencer.hpp`).
+
 The export test builds plugins for several patches and renders the same
 notes and automation through the plugin (with a small host,
-`native/clap/clap_render.cpp`) and the live engine: they match to 1e-5. If
+`native/clap/clap_render.cpp`) and the live engine: they match to 1e-5,
+including a pattern played from the host transport. If
 [clap-validator](https://github.com/free-audio/clap-validator) is on `PATH`
-(or `CLAP_VALIDATOR` is set) the test runs it too; all its applicable tests
-pass.
+(or `CLAP_VALIDATOR` is set), the test runs it on every exported plugin;
+all of its applicable tests pass.
 
 **VST3.** With checkouts of
 [clap-wrapper](https://github.com/free-audio/clap-wrapper) and the
