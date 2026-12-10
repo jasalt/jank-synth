@@ -134,6 +134,14 @@
                       [:velocity {:to [:osc :level] :amount 0.4}]]}
                [[:on 60 1.0] [:render 2400] [:on 64 0.4] [:render 2400]
                 [:on 67 0.8] [:render 4800] [:off 64] [:render 2400] [:off 60] [:off 67] [:render 9600]])
+    ;; Parallel paths in chain and fx.
+    (roundtrip host "split"
+               {:voices 2
+                :voice [:osc {:shape :saw :level 0.5}]
+                :chain [[:svf {:id :body :cutoff 500}] [:svf {:id :air :mode :band :cutoff 2500 :from :in}]
+                        [:mix {:of [:body :air] :b 0.5}] [:adsr {}]]
+                :fx [[:delay {:time 0.05 :mix 1}] [:mix {:of [:in :delay] :b 0.3}]]}
+               [[:on 48 1.0] [:render 4800] [:on 55 0.6] [:render 4800] [:off 48] [:off 55] [:render 4800]])
     ;; Struck physical model and drums.
     (roundtrip host "struck"
                {:voices 3 :voice [:string {}] :chain [[:adsr {:release 1}]]}
