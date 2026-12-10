@@ -282,6 +282,22 @@
           start (nth ws 0) settled (last ws)]
       (check (str "env dips level at onset: " start) (< start 0.4))
       (check (str "env settles at level 0.5: " settled) (< 0.3 settled 0.4))))
+  ;; Velocity: same note, soft vs hard, level 0.2 + 0.6 * vel.
+  (let [p {:voice [:osc {:shape :sine :level 0.2}]
+           :mod [[:velocity {:to [:osc :level] :amount 0.6}]]}
+        rms-at (fn [vel] (synth/note-on! 69 vel) (e/render! 960) (:rms (e/render! 9600)))]
+    (render p 960)
+    (let [soft (rms-at 0.0) hard (rms-at 1.0)]
+      (check (str "velocity mod: soft " soft " hard " hard)
+             (and (< (abs (- soft (* 0.2 0.7071))) 0.01) (< (abs (- hard (* 0.8 0.7071))) 0.01)))))
+  ;; Key tracking: one octave up is +0.2 of the range at amount 1.
+  (let [p {:voice [:osc {:shape :sine :level 0.3}]
+           :mod [[:keytrack {:to [:osc :level] :amount 1}]]}
+        rms-at (fn [n] (synth/note-on! n 1.0) (e/render! 960) (:rms (e/render! 9600)))]
+    (render p 960)
+    (let [c4 (rms-at 60) c5 (rms-at 72)]
+      (check (str "keytrack: C4 " c4 " C5 " c5)
+             (and (< (abs (- c4 (* 0.3 0.7071))) 0.01) (< (abs (- c5 (* 0.5 0.7071))) 0.01)))))
   ;; Modulating a log-scaled param (cutoff) and an fx param renders fine.
   (let [{:keys [finite? peak]}
         (render {:voices 2 :voice [:osc] :chain [[:svf {:cutoff 400}] [:adsr {}]]

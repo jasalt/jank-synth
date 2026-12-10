@@ -354,6 +354,22 @@
     :prelude "if({trig}) {m}.Retrigger(false);"
     :mod "for(int j = 0; j < bn; ++j) {out} = {m}.Process({gate});"}
 
+   :velocity
+   {:doc "Velocity modulator: harder notes move its :to param further (0..1)"
+    :role :mod
+    :class "float"
+    :init "{m} = 0.0f;"
+    :params {:amount {:kind :live :default 0.3 :min -1 :max 1}}
+    :mod "{out} = {vel};"}
+
+   :keytrack
+   {:doc "Key tracking: moves its :to param with note pitch (0 at C4, ±1 at ±5 octaves)"
+    :role :mod
+    :class "float"
+    :init "{m} = 0.0f;"
+    :params {:amount {:kind :live :default 0.5 :min -1 :max 1}}
+    :mod "{out} = log2f({pitch} / 261.63f) / 5.0f;"}
+
    :limiter
    {:doc "Output limiter (per block); keep last"
     :role :post
