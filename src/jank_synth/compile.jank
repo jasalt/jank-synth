@@ -26,6 +26,16 @@
            Modulators update every 32 samples.
    Node:   [type params?]; params may include :id (keyword) to name the node.
            Default ids are the type, then :type-2, :type-3, ...
+   Parallel paths: a :chain or :fx node normally processes the previous
+           node's output. With :from id it reads an earlier node of the same
+           section instead, or :in, the section's input (the voice's summed
+           sources; for :fx, the sum of the voices). A :mix node sums the
+           nodes in its :of (up to 4) at levels :a :b :c :d:
+             :chain [[:svf {:id :low :mode :low :cutoff 400}]
+                     [:svf {:id :high :mode :high :cutoff 3000 :from :in}]
+                     [:overdrive {:from :high}]
+                     [:mix {:of [:low :overdrive] :b 0.5}]
+                     [:adsr {}]]
 
    Param slots in the engine's float array:
      4k..4k+3  pitch (Hz), gate (0/1), velocity (0..1), note counter for
@@ -98,7 +108,18 @@
           (fail (str type " needs :to [node-id param], got " (pr-str to)) {:path path :to to})))
       (when (contains? params :to)
         (fail (str "only modulators take :to; " type " doesn't") {:path path})))
-    (doseq [[k v] (dissoc params :id :to)]
+    (when (and (contains? params :from) (or (not= :process (:role spec)) (= :mix type)))
+      (fail (str type " can't take :from; only :chain and :fx processors can") {:path path}))
+    (when (and (contains? params :from) (not (keyword? (:from params))))
+      (fail (str ":from must be a node id or :in, got " (pr-str (:from params))) {:path path}))
+    (if (= :mix type)
+      (let [of (:of params)]
+        (when-not (and (vector? of) (<= 1 (count of) 4) (every? keyword? of))
+          (fail (str ":mix needs :of, a vector of 1 to 4 node ids (or :in), got " (pr-str of))
+                {:path path :of of})))
+      (when (contains? params :of)
+        (fail (str "only :mix takes :of; " type " doesn't") {:path path})))
+    (doseq [[k v] (dissoc params :id :to :from :of)]
       (let [p (get (:params spec) k)]
         (when-not p
           (fail (str "unknown param " k " for " type)
@@ -166,6 +187,19 @@
                                      (map #(assoc % :section :mod) mod))))
         dup (first (for [[id c] (frequencies (map :id all)) :when (> c 1)] id))
         _ (when dup (fail (str "duplicate node id " dup) {:id dup}))
+        _ (when-let [n (first (filter #(= :in (:id %)) all))]
+            (fail ":in is reserved (a section's input) and can't be a node id" {:path (:path n)}))
+        ;; :from and :of name an earlier node of the same section, or :in.
+        _ (doseq [[section ns] (group-by :section all)
+                  :when (#{:chain :fx} section)
+                  [i n] (map-indexed vector ns)
+                  :let [earlier (set (cons :in (map :id (take i ns))))
+                        refs (concat (when-let [f (get-in n [:params :from])] [f])
+                                     (get-in n [:params :of]))]
+                  r refs
+                  :when (not (earlier r))]
+            (fail (str (:id n) " reads " r ", which isn't an earlier node of " section " (or :in)")
+                  {:path (:path n) :ref r :earlier (vec (sort earlier))}))
         by-id (into {} (map (fn [n] [(:id n) n]) all))
         all (mapv (fn [n]
                     (if (= :mod (:section n))
@@ -294,6 +328,32 @@
             :when tmpl]
         (nodes/fill tmpl (assoc (menv n) "v" (get (menv n) (name k))))))))
 
+(defn- path-lines
+  "Per-sample lines for a :chain or :fx section's nodes, which process x
+   in place. Nodes with :from first load x from an earlier node's output
+   (or the section input, :in); :mix sums the outputs in its :of. Outputs
+   are kept in locals only when something reads them, so a plain chain
+   generates the same code as before parallel paths."
+  [ns menv]
+  (let [refs (set (mapcat #(concat (when-let [f (get-in % [:params :from])] [f])
+                                   (get-in % [:params :of]))
+                          ns))
+        out-of (fn [id] (if (= :in id) "in_" (str "o_" (:member (first (filter #(= id (:id %)) ns))))))]
+    (concat
+      (when (refs :in) ["float const in_ = x;"])
+      (mapcat (fn [n]
+                (let [src (get-in n [:params :from])
+                      e (menv n)]
+                  (concat
+                    (when src [(str "x = " (out-of src) ";")])
+                    [(if (= :mix (:type n))
+                       (str "x = " (str/join " + " (map (fn [id k] (str (get e k) " * " (out-of id)))
+                                                        (get-in n [:params :of]) ["a" "b" "c" "d"]))
+                            ";")
+                       (nodes/fill (:tick (nodes/node (:type n))) e))]
+                    (when (refs (:id n)) [(str "float const " (out-of (:id n)) " = x;")]))))
+              ns))))
+
 (defn- sample-loop
   "The per-sample loop over body lines, split into modulation sub-blocks
    when there are modulators. k: indent level of the loop."
@@ -374,7 +434,7 @@
                    (concat ["float acc = 0.0f;"]
                            (for [n sources] (str "{ float x = 0.0f; " (nodes/fill (:tick (spec n)) (menv n)) " acc += x; }"))
                            ["float x = acc;"]
-                           (for [n voice-chain] (nodes/fill (:tick (spec n)) (menv n)))
+                           (path-lines voice-chain menv)
                            ["out[i] += x;"]))
       "    }\n"
       "  };\n"
@@ -394,7 +454,7 @@
       (when (or (seq fx-ticked) (seq fxmods))
         (sample-loop 2 fxmods fx slot-map env menv
                      (concat ["float x = out[i];"]
-                             (for [n fx-ticked] (nodes/fill (:tick (spec n)) (menv n)))
+                             (path-lines fx-ticked menv)
                              ["out[i] = x;"])))
       ;; Post nodes run per block on the whole buffer; a modulated post
       ;; param would need sub-blocks there too, so they read p[] directly.
