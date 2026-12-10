@@ -1,0 +1,8 @@
+{:voices 4
+ :voice [:osc {:shape :sine}]
+ :chain [[:fold {:gain 4}]
+         [:svf {:cutoff 2500 :res 0.3}]
+         [:adsr {:attack 0.02 :decay 0.3 :sustain 0.6 :release 0.4}]]
+ :fx [[:tremolo {:rate 4 :depth 0.3}]
+      [:flanger {:rate 0.1 :feedback 0.6}]
+      [:limiter {:gain 0.6}]]}

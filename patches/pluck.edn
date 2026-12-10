@@ -1,0 +1,6 @@
+{:voices 6
+ :voice [:string {:structure 0.2 :brightness 0.6 :damping 0.4}]
+ :chain [[:adsr {:attack 0.001 :decay 0.5 :sustain 1 :release 1.5}]]
+ :fx [[:chorus {:rate 0.4 :depth 0.5}]
+      [:delay {:time 0.28 :feedback 0.35 :mix 0.2}]
+      [:limiter {:gain 0.7}]]}

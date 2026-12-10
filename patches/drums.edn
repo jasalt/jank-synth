@@ -1,0 +1,7 @@
+{:voices 4
+ :voice [[:kick {:freq 50 :decay 0.6 :punch 0.6}]
+         [:snare {:level 0.4}]
+         [:hihat {:level 0.3}]]
+ :chain [[:adsr {:attack 0.0005 :decay 0.001 :sustain 1 :release 2}]]
+ :fx [[:crush {:downsample 0.1 :crush 0.2}]
+      [:limiter {}]]}

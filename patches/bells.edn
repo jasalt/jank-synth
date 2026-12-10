@@ -1,0 +1,6 @@
+{:voices 8
+ :voice [[:modal {:structure 0.6 :brightness 0.7 :damping 0.3}]
+         [:fm {:ratio 3.5 :index 1.2 :level 0.2}]]
+ :chain [[:adsr {:attack 0.001 :decay 1.5 :sustain 0.3 :release 2}]]
+ :fx [[:phaser {:rate 0.15 :depth 0.6}]
+      [:limiter {:gain 0.5}]]}
