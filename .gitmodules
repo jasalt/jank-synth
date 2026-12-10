@@ -1,3 +1,6 @@
 [submodule "vendor/DaisySP"]
 	path = vendor/DaisySP
 	url = https://github.com/electro-smith/DaisySP
+[submodule "vendor/clap"]
+	path = vendor/clap
+	url = https://github.com/free-audio/clap.git
