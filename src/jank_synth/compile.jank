@@ -3,26 +3,42 @@
    touches the engine.
 
    A patch:
-     {:voice [[:osc {:shape :saw}] [:osc {:shape :square :detune 7 :id :sub}]]
-      :chain [[:svf {:cutoff 800 :res 0.3}] [:adsr {}] [:limiter {}]]}
+     {:voices 4
+      :voice [[:osc {:shape :saw}] [:osc {:shape :square :detune 7 :id :sub}]]
+      :chain [[:svf {:cutoff 800 :res 0.3}] [:adsr {}]]
+      :fx    [[:delay {}] [:limiter {}]]}
 
+   :voices number of voices, 1..16 (default 1). Changing it recompiles.
+           With more than one, some :chain node must use the gate (:adsr),
+           or idle voices would keep sounding.
    :voice  source nodes, summed (a single node may be given without the outer
-           vector: [:osc {}])
-   :chain  process nodes in order; :post nodes (limiter) only at the end
+           vector: [:osc {}]). Per voice.
+   :chain  process nodes in order. Per voice.
+   :fx     process nodes run once on the sum of the voices; they can't use
+           note state (no :adsr).
+   :post nodes (limiter) go last, at the end of :fx, or of :chain when
+   there's no :fx; they always process the summed output.
    Node:   [type params?]; params may include :id (keyword) to name the node.
            Default ids are the type, then :type-2, :type-3, ...
 
    Param slots in the engine's float array:
-     0 pitch (Hz)  1 gate (0/1)  2 velocity (0..1)  3 note counter
-     bank 0: 8..127, bank 1: 136..255 for :live node params. Consecutive
-     patches alternate banks, so the old patch keeps reading its own values
-     during the crossfade."
+     4k..4k+3  pitch (Hz), gate (0/1), velocity (0..1), note counter for
+               voice k (0..15); slots 0..3 are voice 0
+     64..287 (bank 0) and 288..511 (bank 1): :live node params, shared by
+               all voices. Consecutive patches alternate banks, so the old
+               patch keeps reading its own values during the crossfade."
   (:require [clojure.string :as str]
             [jank-synth.nodes :as nodes]))
 
+(def max-voices 16)
+(def note-stride 4)
+(defn note-slot
+  "Slot of note field k (:pitch :gate :velocity :note) for voice v."
+  [v k]
+  (+ (* note-stride v) (get {:pitch 0 :gate 1 :velocity 2 :note 3} k)))
 (def reserved {:pitch 0 :gate 1 :velocity 2 :note 3})
-(def bank-size 120)
-(defn bank-base [bank] (+ 8 (* 128 bank)))
+(def bank-size 224)
+(defn bank-base [bank] (+ 64 (* bank-size bank)))
 
 ;; ---- normalise and validate -------------------------------------------------
 
@@ -35,21 +51,31 @@
     (fail (str "node must be [type params?], got " (pr-str n)) {:path path :node n}))
   {:type (first n) :params (or (second n) {}) :path path})
 
+(defn- normalise-section [patch k]
+  (let [v (get patch k [])]
+    (when-not (vector? v) (fail (str k " must be a vector of nodes") {:path [k] k v}))
+    (vec (map-indexed #(normalise-node [k %1] %2) v))))
+
 (defn- normalise
-  "Patch map -> {:voice [node...] :chain [node...]} with :path on each node."
+  "Patch map -> {:voices n :voice [node...] :chain [...] :fx [...]} with
+   :path on each node."
   [patch]
   (when-not (map? patch) (fail "patch must be a map" {:patch patch}))
-  (let [extra (remove #{:voice :chain} (keys patch))]
+  (let [extra (remove #{:voices :voice :chain :fx} (keys patch))]
     (when (seq extra) (fail (str "unknown patch keys " (pr-str (vec extra))) {:keys (vec extra)})))
-  (let [v (:voice patch)
+  (let [n (get patch :voices 1)
+        v (:voice patch)
         voice (cond (node-vector? v) [v]
                     (and (vector? v) (seq v)) v
                     :else (fail "patch needs a :voice: a source node or a vector of them"
-                                {:voice v}))
-        chain (or (:chain patch) [])]
-    (when-not (vector? chain) (fail ":chain must be a vector of nodes" {:chain chain}))
-    {:voice (vec (map-indexed #(normalise-node [:voice %1] %2) voice))
-     :chain (vec (map-indexed #(normalise-node [:chain %1] %2) chain))}))
+                                {:voice v}))]
+    (when-not (and (integer? n) (<= 1 n max-voices))
+      (fail (str ":voices must be an integer in [1, " max-voices "], got " (pr-str n))
+            {:path [:voices] :value n}))
+    {:voices n
+     :voice (vec (map-indexed #(normalise-node [:voice %1] %2) voice))
+     :chain (normalise-section patch :chain)
+     :fx (normalise-section patch :fx)}))
 
 (defn- check-node! [{:keys [type params path] :as n} allowed-roles]
   (let [spec (nodes/node type)]
@@ -84,30 +110,60 @@
               (assoc n :id id)))
           nodes)))
 
-(defn validate
-  "Check a patch, returning the normalised node list (voice then chain), each
-   {:type :id :params :path :section}. Throws ex-info with :path on errors."
+(defn- check-post-last!
+  "Post nodes only at the end of the last section."
+  [chain fx]
+  (let [role #(:role (nodes/node (:type %)))
+        last-k (if (seq fx) :fx :chain)]
+    (doseq [[k ns] [[:chain chain] [:fx fx]]
+            :let [roles (mapv role ns)
+                  first-post (first (keep-indexed #(when (= :post %2) %1) roles))]
+            :when first-post]
+      (when (or (not= k last-k) (some #(not= :post %) (subvec roles first-post)))
+        (fail (str ":post nodes (limiter) must come last, at the end of "
+                   (if (= :fx last-k) ":fx" ":chain"))
+              {:path [k first-post]})))))
+
+(defn analyse
+  "Check a patch. Returns {:voices n :nodes [...]}, nodes in order voice,
+   chain, fx, each {:type :id :params :path :section :place}; :place is
+   :voice (per voice) or :fx (once, on the sum). Throws ex-info with :path."
   [patch]
-  (let [{:keys [voice chain]} (normalise patch)
+  (let [{:keys [voices voice chain fx]} (normalise patch)
         _ (doseq [n voice] (check-node! n #{:source}))
-        _ (doseq [n chain] (check-node! n #{:process :post}))
-        roles (mapv #(:role (nodes/node (:type %))) chain)
-        first-post (first (keep-indexed #(when (= :post %2) %1) roles))]
-    (when (and first-post (some #(not= :post %) (subvec roles first-post)))
-      (fail ":post nodes (limiter) must come last in :chain" {:path [:chain first-post]}))
-    (let [all (assign-ids (into (mapv #(assoc % :section :voice) voice)
-                                (mapv #(assoc % :section :chain) chain)))
-          dup (first (for [[id c] (frequencies (map :id all)) :when (> c 1)] id))]
-      (when dup (fail (str "duplicate node id " dup) {:id dup}))
-      all)))
+        _ (doseq [n (concat chain fx)] (check-node! n #{:process :post}))
+        _ (check-post-last! chain fx)
+        _ (doseq [n fx :when (nodes/uses-note? (:type n))]
+            (fail (str (:type n) " uses note state, so it can't go in :fx; put it in :chain")
+                  {:path (:path n) :type (:type n)}))
+        _ (when (and (> voices 1)
+                     (not-any? #(nodes/uses-gate? (:type %)) (concat voice chain)))
+            (fail "a patch with :voices > 1 needs a gated node (:adsr) in :chain"
+                  {:path [:chain] :voices voices}))
+        post? #(= :post (:role (nodes/node (:type %))))
+        tag (fn [section ns] (mapv #(assoc % :section section
+                                             :place (if (or (= :fx section) (post? %)) :fx :voice))
+                                   ns))
+        all (assign-ids (vec (concat (tag :voice voice) (tag :chain chain) (tag :fx fx))))
+        dup (first (for [[id c] (frequencies (map :id all)) :when (> c 1)] id))]
+    (when dup (fail (str "duplicate node id " dup) {:id dup}))
+    {:voices voices :nodes all}))
+
+(defn validate
+  "Check a patch, returning its node list (see analyse). Throws ex-info with
+   :path on errors."
+  [patch]
+  (:nodes (analyse patch)))
 
 ;; ---- layout -----------------------------------------------------------------
 
 (defn layout
-  "Validated nodes -> {:nodes [...] :slots {[id param] slot} :values {slot v}}.
-   Each node gets :member (C++ name) and :values (all params, defaults filled)."
-  [nodes bank]
-  (let [nodes (mapv (fn [{:keys [type params id] :as n}]
+  "Analysis (or a node list) -> {:voices n :nodes [...] :slots {[id param] slot}
+   :values {slot v}}. Each node gets :member (C++ name) and :values (all
+   params, defaults filled)."
+  [an bank]
+  (let [{:keys [voices nodes]} (if (map? an) an {:voices 1 :nodes an})
+        nodes (mapv (fn [{:keys [type params id] :as n}]
                       (let [spec (nodes/node type)]
                         (assoc n
                                :member (str "n_" (str/replace (name id) #"[^A-Za-z0-9_]" "_"))
@@ -118,7 +174,8 @@
         _ (when (> (count live) bank-size)
             (fail (str "too many live params: " (count live) " > " bank-size) {:count (count live)}))
         slot-map (zipmap live (map #(+ (bank-base bank) %) (range)))]
-    {:nodes nodes
+    {:voices voices
+     :nodes nodes
      :bank bank
      :slots slot-map
      :values (into {} (for [[[id k] slot] slot-map]
@@ -127,13 +184,15 @@
 (defn structure
   "What decides whether a change needs a recompile: everything except :live
    param values. Two patches with equal structure share generated code."
-  [nodes]
-  (mapv (fn [{:keys [type id section params]}]
-          [section type id (into (sorted-map)
-                                 (for [[k v] params
-                                       :when (not= :live (get-in nodes/catalogue [type :params k :kind]))]
-                                   [k v]))])
-        nodes))
+  [an]
+  (let [{:keys [voices nodes]} (if (map? an) an {:voices 1 :nodes an})]
+    [voices
+     (mapv (fn [{:keys [type id section params]}]
+             [section type id (into (sorted-map)
+                                    (for [[k v] params
+                                          :when (not= :live (get-in nodes/catalogue [type :params k :kind]))]
+                                      [k v]))])
+           nodes)]))
 
 ;; ---- C++ --------------------------------------------------------------------
 
@@ -157,51 +216,88 @@
 (defn- node-env [n slot-map]
   (merge globals {"m" (:member n)} (param-exprs n slot-map)))
 
+(defn- indent [k lines]
+  (str/join "" (map #(str (apply str (repeat k "  ")) % "\n") lines)))
+
+(defn- block-lines
+  "Per-block param application for nodes."
+  [nodes env]
+  (for [n nodes
+        [k tmpl] (sort-by key (:block (nodes/node (:type n))))]
+    (nodes/fill tmpl (assoc (env n) "v" (get (env n) (name k))))))
+
 (defn generate
-  "C++ source for layout lo as struct `name`, registered under `name`."
+  "C++ source for layout lo as struct `name`, registered under `name`.
+
+   struct name {
+     struct voice_t { members; init; render(p, note, out, n) adds into out };
+     voice_t voices_[N];  fx members;
+     process: clear out, render each voice, fx per sample, post per block }"
   [name lo]
   ;; Not `slots`: a local of that name breaks codegen once Qt's `slots`
   ;; macro is loaded (docs/gotchas.md).
-  (let [{nodes :nodes slot-map :slots} lo
+  (let [{nodes :nodes slot-map :slots nv :voices} lo
         envs (into {} (map (fn [n] [(:id n) (node-env n slot-map)]) nodes))
         spec #(nodes/node (:type %))
         env #(get envs (:id %))
-        voice (filter #(= :voice (:section %)) nodes)
-        chain (filter #(= :chain (:section %)) nodes)
-        ticked (remove #(= :post (:role (spec %))) chain)
-        posts (filter #(= :post (:role (spec %))) chain)
-        ind (fn [k lines] (str/join "" (map #(str (apply str (repeat k "  ")) % "\n") lines)))]
+        per-voice (filter #(= :voice (:place %)) nodes)
+        sources (filter #(= :voice (:section %)) per-voice)
+        voice-chain (filter #(= :chain (:section %)) per-voice)
+        fx (filter #(= :fx (:place %)) nodes)
+        fx-ticked (remove #(= :post (:role (spec %))) fx)
+        posts (filter #(= :post (:role (spec %))) fx)
+        members (fn [ns] (for [n ns] (str (:class (spec n)) " " (:member n) ";")))]
     (str
       "namespace jsynth::gen {\n"
       "struct " name " : jsynth::patch {\n"
-      (ind 1 (for [n nodes] (str (:class (spec n)) " " (:member n) ";")))
-      "  float sr_{48000.0f};\n"
-      "  float last_note_{-1.0f};\n"
-      "  void init(float sr) override {\n"
-      "    sr_ = sr;\n"
-      (ind 2 (for [n nodes] (nodes/fill (:init (spec n)) (env n))))
-      "  }\n"
-      "  void process(float const *p, float *out, int n) override {\n"
-      "    float const pitch = p[0];\n"
-      "    bool const gate = p[1] > 0.5f;\n"
-      "    float const vel = p[2];\n"
+      "  struct voice_t {\n"
+      (indent 2 (members per-voice))
+      "    float sr_{48000.0f};\n"
+      "    float last_note_{-1.0f};\n"
+      "    void init(float sr) {\n"
+      "      sr_ = sr;\n"
+      (indent 3 (for [n per-voice] (nodes/fill (:init (spec n)) (env n))))
+      "    }\n"
+      "    // note: pitch, gate, velocity, note counter for this voice.\n"
+      "    void render(float const *p, float const *note, float *out, int n) {\n"
+      "      float const pitch = note[0];\n"
+      "      bool const gate = note[1] > 0.5f;\n"
+      "      float const vel = note[2];\n"
       ;; A new patch adopts the current note without retriggering; its
       ;; envelopes still start on the gate's rising edge.
-      "    bool const trig = last_note_ >= 0.0f && p[3] != last_note_;\n"
-      "    last_note_ = p[3];\n"
-      "    (void)pitch; (void)gate; (void)vel; (void)trig;\n"
-      (ind 2 (for [n nodes
-                   [k tmpl] (sort-by key (:block (spec n)))]
-               (nodes/fill tmpl (assoc (env n) "v" (get (env n) (clojure.core/name k))))))
-      (ind 2 (for [n nodes :when (:prelude (spec n))] (nodes/fill (:prelude (spec n)) (env n))))
-      "    for(int i = 0; i < n; ++i) {\n"
-      "      float acc = 0.0f;\n"
-      (ind 3 (for [n voice] (str "{ float x = 0.0f; " (nodes/fill (:tick (spec n)) (env n)) " acc += x; }")))
-      "      float x = acc;\n"
-      (ind 3 (for [n ticked] (nodes/fill (:tick (spec n)) (env n))))
-      "      out[i] = x;\n"
+      "      bool const trig = last_note_ >= 0.0f && note[3] != last_note_;\n"
+      "      last_note_ = note[3];\n"
+      "      (void)p; (void)pitch; (void)gate; (void)vel; (void)trig;\n"
+      (indent 3 (block-lines per-voice env))
+      (indent 3 (for [n per-voice :when (:prelude (spec n))] (nodes/fill (:prelude (spec n)) (env n))))
+      "      for(int i = 0; i < n; ++i) {\n"
+      "        float acc = 0.0f;\n"
+      (indent 4 (for [n sources] (str "{ float x = 0.0f; " (nodes/fill (:tick (spec n)) (env n)) " acc += x; }")))
+      "        float x = acc;\n"
+      (indent 4 (for [n voice-chain] (nodes/fill (:tick (spec n)) (env n))))
+      "        out[i] += x;\n"
+      "      }\n"
       "    }\n"
-      (ind 2 (for [n posts] (nodes/fill (:post (spec n)) (env n))))
+      "  };\n"
+      "  voice_t voices_[" nv "];\n"
+      (indent 1 (members fx))
+      "  float sr_{48000.0f};\n"
+      "  void init(float sr) override {\n"
+      "    sr_ = sr;\n"
+      "    for(auto &v : voices_) v.init(sr);\n"
+      (indent 2 (for [n fx] (nodes/fill (:init (spec n)) (env n))))
+      "  }\n"
+      "  void process(float const *p, float *out, int n) override {\n"
+      "    for(int i = 0; i < n; ++i) out[i] = 0.0f;\n"
+      "    for(int k = 0; k < " nv "; ++k) voices_[k].render(p, p + " note-stride " * k, out, n);\n"
+      (indent 2 (block-lines fx env))
+      (when (seq fx-ticked)
+        (str "    for(int i = 0; i < n; ++i) {\n"
+             "      float x = out[i];\n"
+             (indent 3 (for [n fx-ticked] (nodes/fill (:tick (spec n)) (env n))))
+             "      out[i] = x;\n"
+             "    }\n"))
+      (indent 2 (for [n posts] (nodes/fill (:post (spec n)) (env n))))
       "  }\n"
       "};\n"
       "static bool registered_" name " = jsynth::register_type<" name ">(\"" name "\");\n"
@@ -211,8 +307,8 @@
   "Validate patch and produce {:layout :structure :source} for struct `name`
    using param bank `bank` (0 or 1)."
   [patch name bank]
-  (let [nodes (validate patch)
-        lo (layout nodes bank)]
+  (let [an (analyse patch)
+        lo (layout an bank)]
     {:layout lo
-     :structure (structure nodes)
+     :structure (structure an)
      :source (generate name lo)}))
