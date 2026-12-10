@@ -203,6 +203,21 @@ inline bool save(long long id, char const *path) {
                (click! (find "of-mix-air")))
           #(do (check "mix adds air" (= [:body :crush :air] (get-in (synth/patch) [:chain 3 1 :of])))
                (check "no error" (not (qt/get (find "error") :visible))))
+          ;; The grid's pattern saves with the preset and comes back on load.
+          #(do (reset! ui/grid {:bpm 99 :swing 20 :playing? false
+                                :rows [{:note 40 :on #{0 8}} {:note 48 :on #{}} {:note 55 :on #{3}} {:note 60 :on #{}}]})
+               (qt/set! (find "preset-name") :text "test-editor-pattern")
+               (click! (find "save")))
+          #(do (check "saved with pattern" (= 99 (get-in (presets/load-full "test-editor-pattern") [:pattern :bpm])))
+               (reset! ui/grid {:bpm 120 :swing 0 :playing? false
+                                :rows [{:note 36 :on #{}} {:note 48 :on #{}} {:note 55 :on #{}} {:note 60 :on #{}}]})
+               (qt/set! (find "presets") :current-text "test-editor-pattern")
+               (click! (find "load")))
+          #(do (check "grid restored" (= {:bpm 99 :swing 20 :rows [{:note 40 :on #{0 8}} {:note 48 :on #{}}
+                                                                   {:note 55 :on #{3}} {:note 60 :on #{}}]}
+                                         (dissoc @ui/grid :playing?)))
+               (check "bpm box follows" (= 99 (qt/get (find "seq-bpm") :value)))
+               (presets/delete-preset! "test-editor-pattern"))
           #(do (qt/set! (find "presets") :current-text "wobble")
                (click! (find "load")))
           #(do (check "wobble loaded with mods" (= 3 (count (:mod (synth/patch)))))

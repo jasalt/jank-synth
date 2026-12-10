@@ -372,6 +372,24 @@
                                {:voice i :notes (mapv #(when (on %) note) (range 16))})
                              rows))})
 
+(defn grid-empty? [g] (every? (comp empty? :on) (:rows g)))
+
+(defn pattern->grid
+  "Seq pattern -> editor grid, or nil if the grid can't show it (more than
+   4 tracks, tracks not on voices 0..3, or a track with two pitches).
+   Velocities are dropped."
+  [{:keys [bpm swing tracks] :or {bpm 120 swing 0} :as p}]
+  (let [n (seq/normalise p)
+        rows (for [v (range 4)]
+               (let [t (first (filter #(= v (:voice %)) (:tracks n)))
+                     st (vec (take 16 (cycle (or (seq (:steps t)) [nil]))))
+                     notes (distinct (keep first st))]
+                 (when (<= (count notes) 1)
+                   {:note (or (first notes) (get-in @grid [:rows v :note]))
+                    :on (set (keep-indexed (fn [i x] (when x i)) st))})))]
+    (when (and (every? some? rows) (every? #(<= 0 (:voice %) 3) (:tracks n)))
+      {:bpm (int bpm) :swing (int (+ 0.5 (* 100 swing))) :playing? (:playing? @grid) :rows (vec rows)})))
+
 (defn- sync-seq!
   "Push the grid to the engine; play or stop to match."
   []
@@ -558,11 +576,17 @@
                 (catch cpp/jank.runtime.object_ref _ "no MIDI")))
     (qt/on! load :clicked
             (fn [] (let [nm (qt/get preset-box :current-text)]
-                      (report! #(synth/load-patch! (presets/load-preset nm)))
+                      (report! #(let [{:keys [patch pattern]} (presets/load-full nm)]
+                                  (synth/load-patch! patch)
+                                  ;; A pattern saved with the preset replaces the grid.
+                                  (when-let [g (and pattern (pattern->grid pattern))]
+                                    (reset! grid g)
+                                    (sync-seq!))))
                       (qt/set! save-name :text nm))))
     (qt/on! save :clicked
             (fn [] (let [nm (qt/get save-name :text)]
-                      (report! #(presets/save-preset! nm (synth/patch)))
+                      (report! #(presets/save-preset! nm (synth/patch)
+                                                      (when-not (grid-empty? @grid) (grid->pattern @grid))))
                       (refresh-presets! preset-box nm))))
     (qt/on! undo :clicked (fn [] (report! synth/undo!)))
     (qt/on! redo :clicked (fn [] (report! synth/redo!)))
