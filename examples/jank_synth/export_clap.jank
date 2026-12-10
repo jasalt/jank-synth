@@ -5,17 +5,23 @@
      ./run export-clap acid 'Acid Bass' # plugin name
 
    Copy the .clap into ~/.clap to use it in a host (Bitwig, Reaper, ...).
-   WAVs in samples/ are loaded first, so sample-based presets embed them."
-  (:require [jank-synth.engine :as e]
+   WAVs in samples/ are loaded first, so sample-based presets embed them.
+
+   With CLAP_WRAPPER_ROOT and VST3_SDK_ROOT set (checkouts of
+   free-audio/clap-wrapper and steinbergmedia/vst3sdk v3.8.0_build_66), a
+   self-contained .vst3 is built too, in target/export/<preset>/build/Release."
+  (:require [clojure.string :as str]
+            [jank-synth.engine :as e]
             [jank-synth.export :as export]
             [jank-synth.presets :as presets]
-            [jank-synth.samples :as samples]))
+            [jank-synth.samples :as samples])
+  (:include "cstdlib"))
 
 (defn -main [& args]
   (let [[preset nm] args]
     (if-not preset
       (println "usage: export-clap <preset> [plugin name]; presets:"
-               (clojure.string/join " " (presets/list-presets)))
+               (str/join " " (presets/list-presets)))
       (let [_ (e/set-sample-rate! 48000)
             _ (samples/load-dir!)
             x (export/clap! (presets/load-preset preset) (str "target/export/" preset)
@@ -23,4 +29,9 @@
         (println "wrote" (:dir x) "with" (count (:params x)) "params"
                  (if (seq (:samples x)) (str "and samples " (:samples x)) ""))
         (println "building (DaisySP from source, about a minute)...")
-        (println "built" (export/build! x))))))
+        (let [w (cpp/getenv "CLAP_WRAPPER_ROOT")
+              sdk (cpp/getenv "VST3_SDK_ROOT")
+              vst3 (when (and (not (cpp/! w)) (not (cpp/! sdk)))
+                     {:wrapper (str w) :sdk (str sdk)})]
+          (println "built" (export/build! x {:vst3 vst3}))
+          (when vst3 (println "and" (str (:dir x) "/build/Release/" (:target x) ".vst3"))))))))

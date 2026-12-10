@@ -103,7 +103,31 @@
        "  \"${CMAKE_CURRENT_SOURCE_DIR}\" \"${JANK_SYNTH_ROOT}/native\"\n"
        "  \"${JANK_SYNTH_ROOT}/vendor/clap/include\" \"${DAISYSP}\" ${DAISYSP_DIRS})\n"
        "target_compile_options(" target " PRIVATE -w)\n"
-       "set_target_properties(" target " PROPERTIES PREFIX \"\" SUFFIX \".clap\")\n"))
+       "set_target_properties(" target " PROPERTIES PREFIX \"\" SUFFIX \".clap\")\n"
+       "\n"
+       "# Optional VST3, self-contained (the plugin code is built in, no .clap\n"
+       "# needed beside it): -DCLAP_WRAPPER_ROOT=<clap-wrapper checkout>\n"
+       "# -DVST3_SDK_ROOT=<vst3sdk v3.8.0_build_66 checkout>. The VST3 SDK is MIT\n"
+       "# since 3.8. clap-wrapper sets -Werror, which the VST3 SDK headers trip\n"
+       "# with the Nix clang/gcc wrappers, so warnings stay warnings here.\n"
+       "if(CLAP_WRAPPER_ROOT AND VST3_SDK_ROOT)\n"
+       "  set(CLAP_SDK_ROOT \"${JANK_SYNTH_ROOT}/vendor/clap\")\n"
+       "  add_subdirectory(\"${CLAP_WRAPPER_ROOT}\" clap-wrapper EXCLUDE_FROM_ALL)\n"
+       "  if(TARGET clap-wrapper-compile-options)\n"
+       "    target_compile_options(clap-wrapper-compile-options INTERFACE -Wno-error)\n"
+       "  endif()\n"
+       "  add_library(" target "_vst3 MODULE\n"
+       "    patch.cpp\n"
+       "    \"${JANK_SYNTH_ROOT}/native/clap/clap_plugin.cpp\"\n"
+       "    \"${JANK_SYNTH_ROOT}/native/jank_synth/registry.cpp\"\n"
+       "    \"${JANK_SYNTH_ROOT}/native/jank_synth/samples.cpp\"\n"
+       "    ${DAISYSP_SOURCES})\n"
+       "  target_include_directories(" target "_vst3 PRIVATE\n"
+       "    \"${CMAKE_CURRENT_SOURCE_DIR}\" \"${JANK_SYNTH_ROOT}/native\"\n"
+       "    \"${JANK_SYNTH_ROOT}/vendor/clap/include\" \"${DAISYSP}\" ${DAISYSP_DIRS})\n"
+       "  target_compile_options(" target "_vst3 PRIVATE -w)\n"
+       "  target_add_vst3_wrapper(TARGET " target "_vst3 OUTPUT_NAME \"" target "\")\n"
+       "endif()\n"))
 
 (defn- sh! [cmd]
   (let [rc (cpp/jsynth.run_command (str cmd))]
@@ -112,11 +136,18 @@
 
 (defn build!
   "Build an exported project with CMake (output in dir/build). Returns the
-   .clap path. Needs cmake and a C++17 compiler on PATH."
-  [{:keys [dir file]}]
-  (sh! (str "cmake -S '" dir "' -B '" dir "/build' -DCMAKE_BUILD_TYPE=Release > '" dir "/build.log' 2>&1"))
-  (sh! (str "cmake --build '" dir "/build' -j 8 >> '" dir "/build.log' 2>&1"))
-  (str dir "/build/" file))
+   .clap path. Needs cmake and a C++17 compiler on PATH. With :vst3
+   {:wrapper path :sdk path} (clap-wrapper and VST3 SDK checkouts) it also
+   builds dir/build/<name>.vst3."
+  ([x] (build! x {}))
+  ([{:keys [dir file target]} {:keys [vst3]}]
+   (sh! (str "cmake -S '" dir "' -B '" dir "/build' -DCMAKE_BUILD_TYPE=Release"
+             (when vst3 (str " -DCLAP_WRAPPER_ROOT='" (:wrapper vst3) "' -DVST3_SDK_ROOT='" (:sdk vst3) "'"
+                             " -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++"))
+             " > '" dir "/build.log' 2>&1"))
+   (sh! (str "cmake --build '" dir "/build' -j 8 >> '" dir "/build.log' 2>&1"))
+   (when vst3 (sh! (str "cmake --build '" dir "/build' -j 8 --target " target "_vst3 >> '" dir "/build.log' 2>&1")))
+   (str dir "/build/" file)))
 
 (defn build-render-host!
   "Build native/clap/clap_render.cpp (a minimal CLAP host for offline
