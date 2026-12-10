@@ -4,9 +4,9 @@
      (synth/start!)
      (synth/load-patch! {:voice [:osc {:shape :saw}]
                          :chain [[:svf {:cutoff 800}] [:adsr {}] [:limiter {}]]})
-     (synth/note-on! 57)          ; A3
+     (synth/note-on! 57)          ; A3 (polyphonic with :voices n)
      (synth/set! :svf :cutoff 2000)  ; live param: no recompile
-     (synth/note-off!)
+     (synth/note-off! 57)         ; or (note-off!) for all notes
 
    load-patch! validates first (ex-info with :path on bad data; the old patch
    keeps playing), then either just writes param values (same structure) or
@@ -49,7 +49,7 @@
    {:name :recompiled? :ms}."
   [patch]
   (let [t0 (#'clojure.core/current-time)
-        nodes (c/validate patch)
+        nodes (c/analyse patch)
         structure (c/structure nodes)
         cur @state]
     (if (= structure (:structure cur))
@@ -154,21 +154,53 @@
 
 ;; ---- notes ------------------------------------------------------------------
 
+;; Voice allocation runs here, on the control side; the audio thread only
+;; sees per-voice pitch/gate/velocity/counter slots. {voice {:note n :on? b
+;; :t stamp}}; :t orders voices by last use for reuse and stealing.
+(defonce voices (atom {:clock 0 :by-voice {}}))
+
+(defn voice-count [] (get-in @state [:layout :voices] 1))
+
 (defn midi->hz [n] (* 440.0 (cpp/std.pow 2.0 (cpp/cast cpp/double (/ (- n 69) 12.0)))))
 
+(defn pick-voice
+  "Voice for note n among k voices: the one already playing n, else the
+   least recently used free one, else steal the oldest held one."
+  [by-voice k n]
+  (let [vs (map (fn [v] (assoc (get by-voice v {:t -1}) :v v)) (range k))
+        oldest #(:v (first (sort-by :t %)))]
+    (or (:v (first (filter #(and (:on? %) (= n (:note %))) vs)))
+        (oldest (remove :on? vs))
+        (oldest vs))))
+
 (defn note-on!
-  "Play MIDI note n (monophonic, retriggers the envelope). vel 0..1."
+  "Play MIDI note n with velocity vel (0..1). With :voices 1 every note
+   retriggers the one voice. Returns the voice used."
   ([n] (note-on! n 1.0))
   ([n vel]
-   (e/set-param! (:pitch c/reserved) (midi->hz n))
-   (e/set-param! (:velocity c/reserved) vel)
-   (e/set-param! (:gate c/reserved) 1)
-   (e/set-param! (:note c/reserved) (:note (swap! state update :note inc)))
-   n))
+   (let [{:keys [by-voice]} @voices
+         v (pick-voice by-voice (voice-count) n)
+         counter (:note (swap! state update :note inc))]
+     (swap! voices #(-> % (update :clock inc)
+                        (assoc-in [:by-voice v] {:note n :on? true :t (:clock %)})))
+     (e/set-param! (c/note-slot v :pitch) (midi->hz n))
+     (e/set-param! (c/note-slot v :velocity) vel)
+     (e/set-param! (c/note-slot v :gate) 1)
+     (e/set-param! (c/note-slot v :note) counter)
+     v)))
 
-(defn note-off! []
-  (e/set-param! (:gate c/reserved) 0)
-  nil)
+(defn note-off!
+  "Release note n, or every note."
+  ([]
+   (doseq [v (range c/max-voices)] (e/set-param! (c/note-slot v :gate) 0))
+   (swap! voices update :by-voice
+          (fn [m] (into {} (for [[v x] m] [v (assoc x :on? false)]))))
+   nil)
+  ([n]
+   (doseq [[v x] (:by-voice @voices) :when (and (:on? x) (= n (:note x)))]
+     (e/set-param! (c/note-slot v :gate) 0)
+     (swap! voices assoc-in [:by-voice v :on?] false))
+   nil))
 
 (defn catalogue
   "Node types with their docs and params, for the REPL."
