@@ -356,3 +356,18 @@ writes the same slots from MIDI pitch bend and CC 1, and the export test
 sends them as raw MIDI to the plugin while the engine gets
 `bend!`/`wheel!`; outputs match to 1e-5, and stubbing the plugin's bend
 handling makes the test fail.
+
+## Parameter locks
+
+A lock overrides a live param's slot in the per-block param snapshot
+while its step plays. That is the same trick the sequencer uses for note
+slots, so the generated patch code doesn't change. Two details:
+
+- The sequencer splits blocks at step boundaries, and a lock is undone
+  at the start of the next sub-block by reloading the slot from the
+  atomics, so it lasts exactly its step.
+- Locks name `[node param]`, but the engine needs a slot, and slots
+  change bank on every recompile. `jank-synth.seq` watches the core
+  state and rewrites the lock slots whenever the layout changes. The
+  test checks this by restarting through the engine directly, so only
+  the watch can re-aim them; with the watch disabled it fails.

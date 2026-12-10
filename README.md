@@ -259,7 +259,16 @@ patches need no changes to be sequenced. Calling `play!` again with an
 edited pattern takes effect from the next step. `:swing` (0 to 0.75)
 lengthens even steps and shortens odd ones by that fraction, so
 off-beats land late; 1/3 gives a triplet shuffle. The editor has a
-**Swing %** box. See the `jank-synth.seq` docstring for every key.
+**Swing %** box. `:locks` sets live params per step (parameter locks,
+up to 4 per step). Live params are shared by all voices, so a lock
+affects the whole patch for that step, then the knob takes over again:
+
+```clojure
+:locks {12 {[:svf :cutoff] 4000} 14 {[:svf :cutoff] 4000 [:svf :res] 0.8}}
+```
+
+The editor grid doesn't edit locks, but it keeps the locks of a loaded
+pattern. See the `jank-synth.seq` docstring for every key.
 
 Saving a preset from the editor also saves the grid, if any cell is on,
 as a `:pattern` key in the file. Loading such a preset restores the grid
