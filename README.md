@@ -54,7 +54,7 @@ If you cloned without `--recurse-submodules`, run
 
 ## Run the patch editor
 
-![patch editor: toolbar, scope, node panels with sliders, generated C++](docs/editor.png)
+![patch editor: toolbar, scope and spectrum, step grid, node panels with sliders and MIDI learn](docs/editor.png)
 
 From the `jank-synth` directory, in your desktop session (it needs a display
 and a PipeWire server):
@@ -117,8 +117,11 @@ and change the patch as data. The window follows.
 (println (synth/source))             ; the generated C++
 ```
 
-The scope is a var too: `(in-ns 'jank-synth.ui)` and redefine
-`draw-scope` to change it on the next frame.
+The scope and spectrum are vars too: `(in-ns 'jank-synth.ui)` and
+redefine `draw-scope` or `draw-spectrum` to change them on the next
+frame. The spectrum (20 Hz–20 kHz, 0 to −90 dB, lines at 100 Hz, 1 kHz
+and 10 kHz) comes from `(e/spectrum bands)`, a 2048-point FFT of the
+output ring buffer.
 
 ## Patches
 
@@ -423,7 +426,7 @@ scope ◄── ring buffer ◄── PortAudio callback (C++ only) ◄───
   `target/libjanksynth.so`, so AOT binaries and code compiled at runtime
   share it.
 - **`src/jank_synth/engine.jank`**: the low-level control API: `start!`,
-  `stop!`, `compile-cpp!`, `load!`, `set-param!`, `scope`, `stats`,
+  `stop!`, `compile-cpp!`, `load!`, `set-param!`, `scope`, `spectrum`, `stats`,
   `render!`.
 - Every compile gets a fresh struct name (`spike_v12`), because C++ names
   can't be redefined. Old code stays loaded: ~50 KiB (JIT) to ~175 KiB (AOT)

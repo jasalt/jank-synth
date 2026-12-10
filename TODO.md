@@ -61,7 +61,7 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 - [x] presets as EDN in `patches/` (load/save/list/delete), undo/redo with
       coalesced slider drags
 - [x] tests: `presets-test`, `editor-test` (offscreen, `target/editor.png`)
-- [ ] spectrum view
+- [x] spectrum view (engine FFT of the scope ring, log bands; editor toggle)
 - [x] keys typed into the preset name box don't play notes: Qt delivers
       them to the focused line edit, which accepts them (checked with real
       key events in `editor-test`)
