@@ -179,6 +179,9 @@ inline bool save(long long id, char const *path) {
           #(do (check "cell toggled on" (contains? (get-in @ui/grid [:rows 1 :on]) 2))
                (check "pattern track 1 step 2"
                       (= 48 (get-in (ui/grid->pattern @ui/grid) [:tracks 1 :notes 2])))
+               (qt/set! (find "seq-swing") :value 30))
+          #(do (check "swing in the pattern" (= 0.3 (:swing (ui/grid->pattern @ui/grid))))
+               (check "swing loaded" (= 0.3 (:swing @seq/pattern)))
                (click! (find "seq-play")))
           #(do (check "playing" (seq/playing?))
                (check "button says Stop" (= "Stop" (qt/get (find "seq-play") :text))))

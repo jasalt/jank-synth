@@ -358,7 +358,7 @@
 
 ;; The editor's pattern: 4 tracks x 16 steps, each track a note on its own
 ;; voice. Cells are toggled in the grid; :playing? mirrors the engine.
-(defonce grid (atom {:bpm 120 :playing? false
+(defonce grid (atom {:bpm 120 :swing 0 :playing? false
                      :rows [{:note 36 :on #{0 4 8 12}}
                             {:note 48 :on #{}}
                             {:note 55 :on #{}}
@@ -366,8 +366,8 @@
 
 (defn grid->pattern
   "Editor grid -> seq pattern; track i plays voice i."
-  [{:keys [bpm rows]}]
-  {:bpm bpm :steps 16
+  [{:keys [bpm swing rows]}]
+  {:bpm bpm :steps 16 :swing (/ (or swing 0) 100.0)
    :tracks (vec (map-indexed (fn [i {:keys [note on]}]
                                {:voice i :notes (mapv #(when (on %) note) (range 16))})
                              rows))})
@@ -380,7 +380,7 @@
                   (if (:playing? g) (seq/play!) (seq/stop!))))))
 
 (defn seq-view []
-  (let [{:keys [bpm playing? rows]} @grid
+  (let [{:keys [bpm swing playing? rows]} @grid
         voices (synth/voice-count)]
     [:QWidget {:layout [:vbox {:spacing 2 :margins 0}]}
      [:QWidget {:key "controls" :layout [:hbox {:margins 0}]}
@@ -391,6 +391,11 @@
       [:QSpinBox {:object-name "seq-bpm" :minimum 30 :maximum 300 :value bpm
                   :on {:value-changed (fn [b] (when (not= b (:bpm @grid))
                                                 (swap! grid assoc :bpm b) (sync-seq!)))}}]
+      [:QLabel {:text "Swing %"}]
+      [:QSpinBox {:object-name "seq-swing" :minimum 0 :maximum 75 :single-step 5 :value (or swing 0)
+                  :tool-tip "Delay every second step (33 ≈ triplet shuffle)"
+                  :on {:value-changed (fn [x] (when (not= x (:swing @grid))
+                                                (swap! grid assoc :swing x) (sync-seq!)))}}]
       [:QLabel {:key "hint" :stretch 1
                 :text (if (< voices (count rows))
                         (str "Rows play voices 0–" (dec (count rows)) "; this patch has "
