@@ -1,0 +1,92 @@
+(ns jank-synth.samples-test
+  "Samples and the granular player: WAV save/load round trip and
+   resampling, name checks, granular pitch follows the note, unknown samples
+   are silent, :sample is validated and recompiles."
+  (:require [jank-synth.compile :as c]
+            [jank-synth.core :as synth]
+            [jank-synth.engine :as e]
+            [jank-synth.samples :as samples]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+(defn- error-of [f]
+  (try (f) nil (catch cpp/jank.runtime.object_ref ex (ex-message ex))))
+
+(defn- rising-edges [s]
+  (count (filter (fn [[a b]] (and (<= a 0.0) (> b 0.0))) (partition 2 1 s))))
+
+(defn- pitch
+  "Rough frequency of the last 0.5 s rendered."
+  [n]
+  (let [s (e/offline-samples 0 n)]
+    (/ (rising-edges s) (/ n 48000.0))))
+
+(defn -main [& _]
+  (e/set-sample-rate! 48000)
+  (e/set-gain! 1.0)
+  ;; Samples.
+  (samples/tone! "a440" 440 1.0)
+  (check "tone length" (= 48000 (samples/length "a440")))
+  (check "names" (some #{"a440"} (samples/names)))
+  (check "bad name" (error-of #(samples/tone! "../x" 440)))
+  (samples/save-wav! "a440" "target/a440.wav")
+  (check "reload length" (= 48000 (samples/load-wav! "a440-file" "target/a440.wav")))
+  (check "missing file" (re-find #"can't open" (str (error-of #(samples/load-wav! "x" "target/nope.wav")))))
+  (check "not a wav" (re-find #"RIFF" (str (error-of #(samples/load-wav! "x" "README.md")))))
+  ;; 24 kHz file -> resampled to 48 kHz: twice as many samples.
+  (e/set-sample-rate! 24000)
+  (samples/tone! "half" 440 1.0)
+  (samples/save-wav! "half" "target/half.wav")
+  (e/set-sample-rate! 48000)
+  (check "resampled 24k -> 48k" (< 47990 (samples/load-wav! "half-48" "target/half.wav") 48010))
+  ;; samples/ directory.
+  (let [r (samples/load-dir!)]
+    (check (str "samples/voice.wav loaded: " r) (< 70000 (get r "voice" 0) 74000)))
+  ;; Validation.
+  (check "sample must be a name"
+         (error-of #(c/validate {:voice [:granular {:sample "a b"}]})))
+  (check "sample must be a string"
+         (error-of #(c/validate {:voice [:granular {:sample :a440}]})))
+  ;; Granular: the sample plays at its own pitch on C4, an octave up on C5.
+  (synth/note-off!)
+  (synth/note-on! 60 1.0)
+  (synth/load-patch! {:voice [:granular {:sample "a440-file" :grain 60 :level 1}]})
+  (e/render! 9600)
+  (e/render! 24000)
+  (let [f (pitch 24000)]
+    (check (str "C4 plays the sample at 440 Hz: " f) (< 425 f 455)))
+  (synth/note-on! 72 1.0)
+  (e/render! 9600)
+  (e/render! 24000)
+  (let [f (pitch 24000)]
+    (check (str "C5 an octave up: " f) (< 850 f 910)))
+  (synth/set! :granular :transpose -12)
+  (e/render! 9600)
+  (e/render! 24000)
+  (let [f (pitch 24000)]
+    (check (str "transpose -12 back to 440: " f) (< 425 f 455)))
+  ;; Changing :sample recompiles (it's baked in) and switches buffers.
+  (let [n (:compiles @synth/state)]
+    (synth/set! :granular :sample "missing")
+    (check "sample change recompiles" (= (inc n) (:compiles @synth/state))))
+  (e/render! 9600)
+  (check "unknown sample is silent" (< (:peak (e/render! 9600)) 1e-6))
+  ;; Replacing a sample doesn't disturb a playing patch until reload!.
+  (synth/set! :granular :sample "a440-file")
+  (synth/set! :granular :transpose 0)
+  (synth/note-on! 60 1.0)
+  (e/render! 9600)
+  (samples/tone! "a440-file" 220 1.0)
+  (e/render! 24000)
+  (check "old buffer kept by the playing patch" (< 425 (pitch 24000) 455))
+  (synth/reload!)
+  (e/render! 9600)
+  (e/render! 24000)
+  (let [f (pitch 24000)]
+    (check (str "reload! picks up the new buffer: " f) (< 210 f 230)))
+  (check "finite" (:finite? (e/render! 48000)))
+  (synth/note-off!)
+  (if (empty? @failures)
+    (println "samples and granular player passed")
+    (do (doseq [f @failures] (println "FAILED:" f))
+        (cpp/exit 1))))

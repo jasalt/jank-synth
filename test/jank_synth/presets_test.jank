@@ -2,7 +2,8 @@
   "Presets (EDN files) and undo/redo."
   (:require [jank-synth.core :as synth]
             [jank-synth.engine :as e]
-            [jank-synth.presets :as presets]))
+            [jank-synth.presets :as presets]
+            [jank-synth.samples :as samples]))
 
 (defonce failures (atom []))
 (defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
@@ -18,6 +19,8 @@
     ;; Every shipped preset validates, compiles and renders.
     (e/set-sample-rate! 48000)
     (e/set-gain! 1.0)
+    ;; Sample-based presets (grains) need samples/ loaded, as the editor does.
+    (samples/load-dir!)
     (synth/note-on! 60 1.0)
     (doseq [n names]
       (let [p (presets/load-preset n)]
