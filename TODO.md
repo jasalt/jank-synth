@@ -76,7 +76,9 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 - [x] modulation routing: `:mod` section, `:lfo` and `:env` sweeping any
       live param by a fraction of its range, per voice or on the fx sum,
       32-sample sub-blocks; editor section with target buttons
-- [ ] graphs: parallel paths / mixers (e.g. two filters in parallel)
+- [x] graphs: parallel paths (`:from` an earlier node or `:in`) and `:mix`
+      (`:of` up to 4); editor input/mix rows; plain chains generate the
+      same code as before
 - [x] modulation sources: velocity, key tracking
 - [ ] modulation sources: MIDI mod wheel / CC as a modulator
 - [x] more DaisySP blocks: fm, string, modal, kick, snare, hihat; chorus,

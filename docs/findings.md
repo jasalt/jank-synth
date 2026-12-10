@@ -306,3 +306,18 @@ clap-validator found three real bugs, all fixed:
 
 Exported plugins compile all of DaisySP (about a minute) and are about
 280–480 KB.
+
+## M3: parallel paths
+
+Patches stay a list per section rather than becoming a general graph: a
+node either processes the previous node's output (as before) or names its
+input with `:from`, and `:mix` sums named nodes. This covers parallel
+filters, wet/dry splits and multiband-style patches while keeping the
+section model, the editor's list layout and validation by position
+(`:from` may only name an earlier node of the same section, so there are
+no cycles and no cross-voice reads). Codegen stores a node's output in a
+local only when something reads it, so patches without `:from`/`:mix`
+generate exactly the code they did before. The test checks that a mix of
+two paths equals the sum of each path rendered alone (to 1e-6) and that
+`:mix {:of [:in]}` equals the dry voice; the export test checks the same
+patch through a built plugin.

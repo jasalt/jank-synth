@@ -15,10 +15,10 @@ for jank.
 
 **Status: prototype (milestones M0–M3 and CLAP export from M4 of
 [PLAN.md](PLAN.md)).** Patches are jank data compiled to C++ at runtime. A
-patch editor, polyphony, 27 node types, modulation, a granular player,
+patch editor, polyphony, 28 node types, parallel paths, modulation, a granular player,
 MIDI input, a step sequencer, CLAP plugin export, presets,
 undo and a computer-keyboard piano work and are tested headless. Tested on
-Fedora 44 with PipeWire. Parallel paths are next. See [TODO.md](TODO.md).
+Fedora 44 with PipeWire. See [TODO.md](TODO.md).
 
 ## Requirements
 
@@ -176,7 +176,27 @@ Processors (`:chain` or `:fx`):
 | `:chorus`, `:flanger` | `:rate`, `:depth`, `:delay`, `:feedback` |
 | `:phaser` | `:rate`, `:depth`, `:freq`, `:feedback` |
 | `:tremolo` | `:shape` sine/triangle/square, `:rate`, `:depth` |
+| `:mix` | `:of [id ...]` (1–4 inputs), levels `:a` `:b` `:c` `:d` (see parallel paths) |
 | `:limiter` | `:gain`; must be last, runs on the sum |
+
+**Parallel paths.** A `:chain` or `:fx` node normally processes the output
+of the node before it. With `:from` it reads an earlier node of the same
+section instead, or `:in`, the section's input (the voice's summed
+sources, or for `:fx` the sum of the voices). A `:mix` node sums the nodes
+in its `:of`:
+
+```clojure
+:chain [[:svf {:id :body :mode :low :cutoff 500}]
+        [:svf {:id :air :mode :band :cutoff 2500 :from :in}]  ; parallel to :body
+        [:crush {:from :air}]
+        [:mix {:of [:body :crush] :b 0.5}]
+        [:adsr {}]]
+:fx    [[:delay {:mix 1}] [:mix {:of [:in :delay] :b 0.3}]]  ; dry + wet
+```
+
+In the editor, processors show an **input** row (prev, in, or an earlier
+node) and mixers a **mix of** row of toggles. Removing a node drops the
+reads of it. See the `split` preset.
 
 Modulators (`:mod`):
 
@@ -202,7 +222,7 @@ update every 32 samples (0.7 ms). The editor's **Add** puts modulators
 in a Modulation section with buttons to pick the target.
 
 Presets in `patches/`: `init`, `acid`, `supersaw`, `wind`, `pluck`,
-`bells`, `drums`, `fold`, `wobble`, `grains`.
+`bells`, `drums`, `fold`, `wobble`, `grains`, `split`.
 
 Patches are checked before any C++ is generated. Errors are `ex-info` with
 the `:path` of the bad node, e.g. `[:chain 0]`, and the allowed range or
