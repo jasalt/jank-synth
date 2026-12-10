@@ -8,6 +8,7 @@
             [jank-synth.engine :as e]
             [jank-synth.midi :as midi]
             [jank-synth.presets :as presets]
+            [jank-synth.samples :as samples]
             [jank-synth.seq :as seq]
             [jank-synth.ui :as ui])
   (:include "jank_synth/patch.hpp" "jank_qt/native.hpp" "QPixmap" "QAbstractButton" "QKeyEvent" "QApplication" "cstdlib" "thread" "chrono"))
@@ -69,6 +70,11 @@ inline bool save(long long id, char const *path) {
       (fn []
         (reset! win (ui/open!))
         (steps 250
+          ;; samples/ loads in the background; 250 ms is plenty for one file.
+          #(do (check (str "samples loaded in the background: " (:samples @ui/view-state))
+                      (re-find #"^\d+ samples$" (str (:samples @ui/view-state))))
+               (check "voice sample known" (samples/known? "voice"))
+               (check "panels re-rendered after the load" (pos? @ui/samples-loaded)))
           #(do (check "panel per node"
                       (every? find ["node-osc" "node-svf" "node-adsr" "node-limiter"]))
                (reset! swaps (:swaps (e/stats))))

@@ -52,18 +52,33 @@
 
 (def dir "samples")
 
+(defn wav-files
+  "[[name path] ...] for every .wav in dir, sorted by name."
+  [d]
+  (sort (for [f (str/split-lines (str (cpp/jsynth.list_dir (str d))))
+              :let [[_ nm] (re-matches #"([A-Za-z0-9_.-]{1,64})\.[wW][aA][vV]" f)]
+              :when nm]
+          [nm (str d "/" f)])))
+
 (defn load-dir!
   "Load every .wav in dir (default samples/) as a sample named after the
    file without .wav. Returns {name length-or-error-message}; a bad file
-   doesn't stop the others."
+   doesn't stop the others. (progress i n name) is called before each file;
+   (stop?) is checked between files. Safe off the GUI thread: the sample
+   table is locked in C++, and playing patches keep their old buffers
+   until reload!."
   ([] (load-dir! dir))
-  ([d]
-   (into (sorted-map)
-         (for [f (str/split-lines (str (cpp/jsynth.list_dir (str d))))
-               :let [[_ nm] (re-matches #"([A-Za-z0-9_.-]{1,64})\.[wW][aA][vV]" f)]
-               :when nm]
-           [nm (try (load-wav! nm (str d "/" f))
-                    (catch cpp/jank.runtime.object_ref ex (ex-message ex)))]))))
+  ([d] (load-dir! d {}))
+  ([d {:keys [progress stop?] :or {progress (fn [_ _ _]) stop? (constantly false)}}]
+   (let [fs (vec (wav-files d))]
+     (loop [i 0 out (sorted-map)]
+       (if (or (= i (count fs)) (stop?))
+         out
+         (let [[nm path] (nth fs i)]
+           (progress i (count fs) nm)
+           (recur (inc i)
+                  (assoc out nm (try (load-wav! nm path)
+                                     (catch cpp/jank.runtime.object_ref ex (ex-message ex)))))))))))
 
 (defn ensure-default!
   "Make sure the default sample \"tone\" (C4 sine, 1 s) exists."

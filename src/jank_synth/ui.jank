@@ -14,6 +14,7 @@
             [jank-qt.core :as qt]
             [jank-qt.native :as n]
             [jank-qt.paint :as paint]
+            [jank-qt.task :as task]
             [jank-qt.ui :as ui]
             [jank-synth.core :as synth]
             [jank-synth.engine :as e]
@@ -556,7 +557,7 @@
     (qt/set! status :text (str "keys A–K play C" octave ", Z/X octave · " (name driver)
                                " · " (int (e/sample-rate)) " Hz · swaps " swaps
                                " · xruns " xruns " · worst block " (int max-block-us) " µs"
-                               " · " (:midi @view-state)))
+                               " · " (:midi @view-state) " · " (:samples @view-state)))
     (qt/set! (:error-label @windows) :text (or error ""))
     (qt/set! (:error-label @windows) :visible (boolean error)))
   (let [h @synth/history]
@@ -567,6 +568,29 @@
       (when (not= p (:source-for @view-state))
         (swap! view-state assoc :source-for p)
         (qt/set! source :plain-text (str (synth/source)))))))
+
+(defonce samples-loaded (atom 0)) ; bumped when a load finishes: re-render panels
+
+(defn load-samples-async!
+  "Load samples/ on a worker thread; the status line shows progress. When
+   done, restart the patch so sample players pick up the new buffers, and
+   re-render the panels so sample buttons list them. Returns the task."
+  [owner]
+  (swap! view-state assoc :samples "loading samples")
+  (task/start! (fn [{:keys [progress! cancelled?]}]
+                 (samples/load-dir! samples/dir {:progress (fn [i n nm] (progress! i n nm))
+                                                 :stop? cancelled?}))
+               {:owner owner
+                :on-progress (fn [i n nm] (swap! view-state assoc :samples (str "loading " nm " (" (inc i) "/" n ")")))
+                :on-done (fn [r]
+                           (let [bad (into {} (remove (comp number? val) r))]
+                             (swap! view-state assoc :samples (str (count r) " samples"))
+                             (when (seq bad)
+                               (swap! view-state assoc :error (str "samples: " (pr-str bad))))
+                             (swap! samples-loaded inc)
+                             (when (synth/patch) (report! synth/reload!))))
+                :on-error (fn [ex] (swap! view-state assoc :samples "samples failed"
+                                          :error (str "samples: " (ex-message ex))))}))
 
 (defn open!
   "Build the editor window; returns its id. Needs a running engine and a
@@ -598,14 +622,14 @@
                                       :style-sheet "color: #e05050"} win)
         status (qt/make :QLabel {:object-name "status"} win)
         timer (qt/make :QTimer {:interval 33} win)
-        mount (ui/mount! 0 #'nodes-view {:watch [synth/state midi/config]})]
+        mount (ui/mount! 0 #'nodes-view {:watch [synth/state midi/config samples-loaded]})]
     (set-scroll-widget! area (ui/root mount))
     (refresh-presets! preset-box nil)
     (fill-types! types)
     (reset! windows {:win win :mount mount :seq-mount seq-mount :scope scope :spectrum spectrum
                      :error-label error-label :presets preset-box})
     (sync-seq!)
-    (samples/load-dir!)
+    (load-samples-async! win)
     (report! #(midi/load-mappings!))
     ;; Learned CC mappings persist in midi.edn.
     (add-watch midi/config ::save-cc
