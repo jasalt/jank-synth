@@ -1,0 +1,10 @@
+{:voices 4
+ :voice [[:osc {:shape :saw}]
+         [:osc {:shape :square :detune -12 :level 0.5}]]
+ :chain [[:ladder {:cutoff 300 :res 0.6 :drive 1.5}]
+         [:adsr {:attack 0.005 :decay 0.2 :sustain 0.8 :release 0.3}]]
+ :fx [[:delay {:time 0.375 :feedback 0.3 :mix 0.2}]
+      [:limiter {:gain 0.6}]]
+ :mod [[:lfo {:to [:ladder :cutoff] :shape :triangle :rate 3 :amount 0.35}]
+       [:env {:to [:ladder :cutoff] :attack 0.001 :decay 0.25 :sustain 0 :amount 0.3}]
+       [:lfo {:to [:osc-2 :pw] :id :pwm :rate 0.3 :amount 0.3}]]}
