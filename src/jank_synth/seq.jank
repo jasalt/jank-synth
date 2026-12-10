@@ -15,6 +15,14 @@
      :gate     fraction of a step the note is held, 0..1 (default 0.5)
      :swing    0..0.75 (default 0): even steps last 1 + swing steps and odd
                ones 1 - swing, so off-beats land late (1/3 = triplet feel)
+     :locks    parameter locks, {step {[node-id param] value}}: while that
+               step plays, the live param takes the value instead of its
+               knob (up to 4 per step). Live params are shared by all
+               voices, so a lock affects the whole patch:
+                 :locks {4 {[:svf :cutoff] 3000} 12 {[:svf :cutoff] 300}}
+               Locks naming a param the current patch doesn't have are
+               skipped; they apply again after a load! with a patch that
+               has it.
      :tracks   up to 8 tracks:
        :voice  patch voice the track plays (0-based, < the patch's :voices).
                Give each track its own voice. The sequencer owns that
@@ -29,7 +37,11 @@
                A track shorter than :steps repeats.
 
    Editing a playing pattern (play! again) takes effect on the next step."
-  (:require [jank-synth.engine :as e]))
+  (:require [jank-synth.core :as synth]
+            [jank-synth.engine :as e]
+            [jank-synth.nodes :as nodes]))
+
+(def max-locks 4)
 
 (def max-tracks 8)
 (def max-steps 64)
@@ -58,9 +70,19 @@
   "Validate a pattern and fill defaults. Returns
    {:bpm :steps :per-beat :gate :swing :tracks [{:voice v :steps [[note vel]|nil ...]}]}."
   [p]
-  (let [{:keys [bpm steps per-beat gate swing tracks]
-         :or {bpm 120 steps 16 per-beat 4 gate 0.5 swing 0 tracks []}} p]
+  (let [{:keys [bpm steps per-beat gate swing tracks locks]
+         :or {bpm 120 steps 16 per-beat 4 gate 0.5 swing 0 tracks [] locks {}}} p]
     (when-not (and (number? swing) (<= 0 swing 0.75)) (fail ":swing must be in [0, 0.75]" {:swing swing}))
+    (when-not (map? locks) (fail ":locks must be a map {step {[node param] value}}" {:locks locks}))
+    (doseq [[st ls] locks]
+      (when-not (and (integer? st) (<= 0 st (dec max-steps)))
+        (fail (str ":locks: step must be an integer in [0, " (dec max-steps) "], got " (pr-str st)) {:step st}))
+      (when-not (and (map? ls) (<= (count ls) max-locks))
+        (fail (str ":locks: step " st " needs a map of at most " max-locks " locks") {:step st}))
+      (doseq [[k v] ls]
+        (when-not (and (vector? k) (= 2 (count k)) (every? keyword? k) (number? v))
+          (fail (str ":locks: step " st ": expected [node param] value, got " (pr-str k) " " (pr-str v))
+                {:step st :lock k}))))
     (when-not (and (number? bpm) (< 0 bpm 1000)) (fail ":bpm must be in (0, 1000)" {:bpm bpm}))
     (when-not (and (integer? steps) (<= 1 steps max-steps))
       (fail (str ":steps must be an integer in [1, " max-steps "]") {:steps steps}))
@@ -80,7 +102,28 @@
                     tracks))
           dup (first (for [[v c] (frequencies (map :voice ts)) :when (> c 1)] v))]
       (when dup (fail (str "two tracks play voice " dup) {:voice dup}))
-      {:bpm bpm :steps steps :per-beat per-beat :gate gate :swing swing :tracks ts})))
+      {:bpm bpm :steps steps :per-beat per-beat :gate gate :swing swing :tracks ts :locks locks})))
+
+(defn- write-locks!
+  "Point the engine's locks at the slots of layout lo (they move when a
+   recompile switches banks). Values are clamped to the param's range."
+  [locks lo]
+  (let [by-id (into {} (map (fn [n] [(:id n) n]) (:nodes lo)))]
+    (dotimes [s max-steps]
+      (let [ls (vec (for [[[id k] v] (sort (get locks s))
+                          :let [slot (get-in lo [:slots [id k]])
+                                spec (get-in (nodes/node (:type (get by-id id))) [:params k])]
+                          :when slot]
+                      [slot (min (:max spec) (max (:min spec) v))]))]
+        (dotimes [j max-locks]
+          (let [[slot v] (get ls j)]
+            (e/seq-set-lock! s j (or slot -1) (or v 0))))))))
+
+;; Re-aim locks whenever the patch layout changes.
+(add-watch synth/state ::locks
+           (fn [_ _ old new]
+             (when (and @pattern (not= (:slots (:layout old)) (:slots (:layout new))))
+               (write-locks! (:locks @pattern {}) (:layout new)))))
 
 (defn load!
   "Write pattern p into the engine without starting or stopping it."
@@ -94,6 +137,7 @@
         (dotimes [s max-steps]
           (let [[note vel] (when st (get st (mod s (max 1 (count st)))))]
             (e/seq-set-step! t s (if note note -1) (or vel 0))))))
+    (write-locks! (:locks n) (:layout @synth/state))
     (reset! pattern p)
     n))
 

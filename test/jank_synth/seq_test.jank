@@ -71,6 +71,38 @@
     (check "swung odd step released at half its length"
            (< (apply max (map abs (subvec s (+ 7500 2250 200) 11900))) 0.01)))
   (check "bad swing" (error-of #(seq/normalise {:swing 0.9})))
+  ;; Parameter locks: step 1 plays at level 0.1, steps 0 and 2 at the knob's
+  ;; 0.5. Steps are 6000 samples.
+  (seq/stop!)
+  (e/render! 960)
+  (let [patch {:voices 2 :voice [:osc {:shape :square :level 0.5}]
+               :chain [[:adsr {:attack 0.0005 :decay 0.001 :sustain 1 :release 0.001}]]}
+        pat {:bpm 120 :steps 3 :gate 0.9 :tracks [{:voice 0 :notes [60 60 60]}]
+             :locks {1 {[:osc :level] 0.1 [:nope :level] 1}}}
+        levels (fn []
+                 (e/render! 18000)
+                 (let [s (e/offline-samples 0 18000)]
+                   (mapv #(apply max (map abs (subvec s (+ % 1000) (+ % 4000)))) [0 6000 12000])))]
+    (synth/load-patch! patch)
+    (seq/play! pat)
+    (let [[a b c] (levels)]
+      ;; Level is linear: the locked step is 0.1/0.5 of the others.
+      (check (str "locked step at 1/5: " [a b c]) (and (< (abs (- (/ b a) 0.2)) 0.01) (< (abs (- c a)) 0.01))))
+    (check "knob unchanged by the lock" (= 0.5 (synth/get-param :osc :level)))
+    ;; A recompile moves params to the other bank; the lock follows.
+    ;; Restart through the engine, not seq/play! (which would rewrite the
+    ;; locks itself), so only the layout watch can re-aim them.
+    (seq/stop!)
+    (e/render! 960)
+    (synth/load-patch! (assoc patch :fx [[:delay {:mix 0}]]))
+    (e/render! 960)
+    (e/seq-play! true)
+    (let [[a b c] (levels)]
+      (check (str "lock follows a recompile: " [a b c]) (and (> a (* 3 b)) (> c (* 3 b)))))
+    (check "bad lock" (error-of #(seq/normalise {:locks {1 {:cutoff 3}}})))
+    (check "too many locks" (error-of #(seq/normalise {:locks {1 (into {} (for [i (range 5)] [[:osc (keyword (str "p" i))] 0]))}})))
+    (seq/stop!)
+    (e/render! 960))
   ;; Pitch comes from the pattern.
   (seq/play! {:bpm 60 :steps 1 :per-beat 1 :gate 0.9 :tracks [{:voice 0 :notes [69]}]})
   (e/render! 48000)

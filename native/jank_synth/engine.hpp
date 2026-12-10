@@ -62,6 +62,7 @@ namespace jsynth
   // can't tell sequenced notes from played ones.
   constexpr int seq_tracks = 8;
   constexpr int seq_steps = 64;
+  constexpr int seq_locks = 4; // parameter locks per step
 
   struct sequencer
   {
@@ -74,6 +75,11 @@ namespace jsynth
     std::atomic<int> voice[seq_tracks];         // -1: track off
     std::atomic<float> note[seq_tracks][seq_steps]; // MIDI note, < 0 rest
     std::atomic<float> vel[seq_tracks][seq_steps];
+    // Parameter locks: on a step with locks, slot lock_slot[s][j] reads
+    // lock_val[s][j] instead of its knob for the length of that step.
+    // Slot -1: unused. Whole-patch (live params are shared by all voices).
+    std::atomic<int> lock_slot[seq_steps][seq_locks];
+    std::atomic<float> lock_val[seq_steps][seq_locks];
     std::atomic<int> current{ -1 };              // step now playing, for UIs
     std::atomic<long long> steps_played{ 0 };
 
@@ -88,6 +94,8 @@ namespace jsynth
       for(auto &v : voice) v.store(-1);
       for(auto &t : note) for(auto &x : t) x.store(-1.0f);
       for(auto &t : vel) for(auto &x : t) x.store(1.0f);
+      for(auto &t : lock_slot) for(auto &x : t) x.store(-1);
+      for(auto &t : lock_val) for(auto &x : t) x.store(0.0f);
     }
 
     // Length of step s (its parity decides the swing).
@@ -158,8 +166,16 @@ namespace jsynth
     // sequencer leaves voices to the keyboard (begin() already closed its
     // gates, so a playing note was released before ownership ends).
     bool owns{ false };
-    void apply(float *pv)
+    int locked[seq_locks]{ -1, -1, -1, -1 }; // slots overridden last call
+    void apply(float *pv, std::atomic<float> const *params)
     {
+      // Unlock what the previous sub-block locked; the step may have changed.
+      for(int &sl : locked)
+        if(sl >= 0)
+        {
+          pv[sl] = params[sl].load(std::memory_order_relaxed);
+          sl = -1;
+        }
       if(step < 0)
       {
         // Hand back once: one more block with the gates closed.
@@ -167,6 +183,16 @@ namespace jsynth
         owns = false;
       }
       else owns = true;
+      if(step >= 0)
+        for(int j = 0; j < seq_locks; ++j)
+        {
+          int const sl = lock_slot[step][j].load(std::memory_order_relaxed);
+          if(sl >= note_stride * max_voices && sl < max_params)
+          {
+            pv[sl] = lock_val[step][j].load(std::memory_order_relaxed);
+            locked[j] = sl;
+          }
+        }
       for(int t = 0; t < seq_tracks; ++t)
       {
         int const v = voice[t].load(std::memory_order_relaxed);
@@ -235,7 +261,7 @@ namespace jsynth
         // Split at sequencer events so notes start on their exact sample.
         seq.begin(sr);
         int const m = seq.until_event(std::min(max_block, n - off), sr);
-        seq.apply(pv);
+        seq.apply(pv, params);
         float *o = out + off;
         if(current) current->process(pv, a, m);
         else std::fill(a, a + m, 0.0f);
@@ -338,6 +364,12 @@ namespace jsynth
   inline void seq_voice(int track, int v)
   {
     if(track >= 0 && track < seq_tracks) eng.seq.voice[track].store(v, std::memory_order_relaxed);
+  }
+  inline void seq_lock(int step, int j, int slot, double v)
+  {
+    if(step < 0 || step >= seq_steps || j < 0 || j >= seq_locks) return;
+    eng.seq.lock_val[step][j].store(float(v), std::memory_order_relaxed);
+    eng.seq.lock_slot[step][j].store(slot, std::memory_order_relaxed);
   }
   inline void seq_swing(double s) { eng.seq.swing.store(float(s), std::memory_order_relaxed); }
   inline void seq_timing(double bpm, int steps, int per_beat, double gate)
