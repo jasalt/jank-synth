@@ -269,7 +269,10 @@ affects the whole patch for that step, then the knob takes over again:
 :locks {12 {[:svf :cutoff] 4000} 14 {[:svf :cutoff] 4000 [:svf :res] 0.8}}
 ```
 
-The editor grid doesn't edit locks, but it keeps the locks of a loaded
+In the editor, the **Lock** row under the grid picks a node and param.
+The small box under each step locks that step at the param's current
+value, and the step's slider then sets the value. Locks on other params
+are kept while you switch the lane, and Save stores them with the
 pattern. See the `jank-synth.seq` docstring for every key.
 
 Saving a preset from the editor also saves the grid, if any cell is on,

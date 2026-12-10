@@ -92,7 +92,7 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 - [x] save patterns with presets (`:pattern` key; editor saves/restores the grid)
 - [x] sequencer parameter locks (`:locks`, up to 4 per step, in the engine;
       re-aimed when a recompile moves the params to the other bank)
-- [ ] editor UI for locks
+- [x] editor UI for locks (lock lane under the grid: node/param picker, per-step box + slider)
 - [x] MIDI input (ALSA sequencer client in libjanksynth, `jank-synth.midi`
       pump!/learn!, editor pumps per tick; tested with injected events.
       Untested against a real device: the sandbox has no /dev/snd/seq)
