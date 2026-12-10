@@ -113,8 +113,9 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 - [x] clap-validator passes (run by the test when installed)
 - [x] VST3 via clap-wrapper (optional, self-contained; Steinberg validator
       passes 47/47, checked by hand)
-- [ ] AU (macOS) via clap-wrapper; VST3 MIDI CC params (2000+ "MIDI/controller"
-      params the wrapper adds: hosts show them; consider hiding)
+- [x] VST3 MIDI CC params cut from ~2100 to 131 (one MIDI channel via the
+      wrapper's `clap.plugin-info-as-vst3` extension)
+- [ ] AU (macOS) via clap-wrapper
 - [ ] export the step sequencer pattern (host transport sync)
 - [ ] plugin GUI (none now; hosts show generic param sliders)
 - [ ] try in a real host (Bitwig/Reaper): needs the user

@@ -340,8 +340,15 @@ the `.vst3`). Getting it to build took three tries:
   Steinberg's `validator` meant moving editorhost/audiohost aside.
 
 The validator passes all 47 tests on the exported grains, split and
-pluck plugins. The wrapper exposes ~2100 extra "MIDI/controller" params
-(VST3 has no MIDI CC events) next to the patch's own.
+pluck plugins. VST3 has no MIDI CC events, so the wrapper turns each CC,
+bend and program change into a "MIDI/controller" param: 130 per MIDI
+channel, 16 channels by default, which is about 2100 params next to the
+patch's own. The plugin ignores channels, so it answers the wrapper's
+`clap.plugin-info-as-vst3/0` extension with one channel, bringing the
+count down to 131. The struct is declared in `clap_plugin.cpp` so CLAP-only
+builds don't need clap-wrapper's headers. They can't be hidden entirely:
+the wrapper builds them whenever the note port offers the MIDI dialect,
+and without them a VST3 host can't send the wheel or bend.
 
 ## Pitch bend and mod wheel
 

@@ -375,8 +375,21 @@ namespace
   void p_stop_processing(clap_plugin_t const *) {}
   void p_reset(clap_plugin_t const *c) { self(c)->note_off(-1); }
   clap_process_status p_process(clap_plugin_t const *c, clap_process_t const *pr) { return self(c)->process(pr); }
+  // clap-wrapper's VST3 hints (clapwrapper/vst3.h, declared here so the CLAP
+  // build doesn't need the wrapper). VST3 delivers CCs and bend only as
+  // parameters, which the wrapper creates per MIDI channel: 130 each. The
+  // plugin ignores channels, so one is enough (130 params instead of 2080).
+  struct as_vst3_t
+  {
+    uint32_t(CLAP_ABI *get_num_midi_channels)(clap_plugin_t const *, uint32_t);
+    uint32_t(CLAP_ABI *supported_note_expressions)(clap_plugin_t const *);
+  };
+  as_vst3_t const as_vst3{ [](clap_plugin_t const *, uint32_t) -> uint32_t { return 1; },
+                           [](clap_plugin_t const *) -> uint32_t { return 0; } };
+
   void const *p_get_extension(clap_plugin_t const *, char const *id)
   {
+    if(!std::strcmp(id, "clap.plugin-info-as-vst3/0")) return &as_vst3;
     if(!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &audio_ports;
     if(!std::strcmp(id, CLAP_EXT_NOTE_PORTS)) return &note_ports;
     if(!std::strcmp(id, CLAP_EXT_PARAMS)) return &params_ext;
