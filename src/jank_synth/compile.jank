@@ -18,6 +18,12 @@
            note state (no :adsr).
    :post nodes (limiter) go last, at the end of :fx, or of :chain when
    there's no :fx; they always process the summed output.
+   :mod    modulators, e.g. [:lfo {:to [:svf :cutoff] :rate 3 :amount 0.3}].
+           :to names a live param of another node; :amount (-1..1) is the
+           fraction of that param's range swept (log-scaled where its slider
+           is). A modulator runs where its target runs: per voice, or once
+           on the sum for :fx targets (so :env can't target :fx nodes).
+           Modulators update every 32 samples.
    Node:   [type params?]; params may include :id (keyword) to name the node.
            Default ids are the type, then :type-2, :type-3, ...
 
@@ -61,7 +67,7 @@
    :path on each node."
   [patch]
   (when-not (map? patch) (fail "patch must be a map" {:patch patch}))
-  (let [extra (remove #{:voices :voice :chain :fx} (keys patch))]
+  (let [extra (remove #{:voices :voice :chain :fx :mod} (keys patch))]
     (when (seq extra) (fail (str "unknown patch keys " (pr-str (vec extra))) {:keys (vec extra)})))
   (let [n (get patch :voices 1)
         v (:voice patch)
@@ -75,7 +81,8 @@
     {:voices n
      :voice (vec (map-indexed #(normalise-node [:voice %1] %2) voice))
      :chain (normalise-section patch :chain)
-     :fx (normalise-section patch :fx)}))
+     :fx (normalise-section patch :fx)
+     :mod (normalise-section patch :mod)}))
 
 (defn- check-node! [{:keys [type params path] :as n} allowed-roles]
   (let [spec (nodes/node type)]
@@ -85,7 +92,13 @@
     (when-not (contains? allowed-roles (:role spec))
       (fail (str type " is a " (name (:role spec)) " node and can't go here")
             {:path path :type type :role (:role spec)}))
-    (doseq [[k v] (dissoc params :id)]
+    (if (= :mod (:role spec))
+      (let [to (:to params)]
+        (when-not (and (vector? to) (= 2 (count to)) (every? keyword? to))
+          (fail (str type " needs :to [node-id param], got " (pr-str to)) {:path path :to to})))
+      (when (contains? params :to)
+        (fail (str "only modulators take :to; " type " doesn't") {:path path})))
+    (doseq [[k v] (dissoc params :id :to)]
       (let [p (get (:params spec) k)]
         (when-not p
           (fail (str "unknown param " k " for " type)
@@ -129,8 +142,9 @@
    chain, fx, each {:type :id :params :path :section :place}; :place is
    :voice (per voice) or :fx (once, on the sum). Throws ex-info with :path."
   [patch]
-  (let [{:keys [voices voice chain fx]} (normalise patch)
+  (let [{:keys [voices voice chain fx mod]} (normalise patch)
         _ (doseq [n voice] (check-node! n #{:source}))
+        _ (doseq [n mod] (check-node! n #{:mod}))
         _ (doseq [n (concat chain fx)] (check-node! n #{:process :post}))
         _ (check-post-last! chain fx)
         _ (doseq [n fx :when (nodes/uses-note? (:type n))]
@@ -144,9 +158,31 @@
         tag (fn [section ns] (mapv #(assoc % :section section
                                              :place (if (or (= :fx section) (post? %)) :fx :voice))
                                    ns))
-        all (assign-ids (vec (concat (tag :voice voice) (tag :chain chain) (tag :fx fx))))
-        dup (first (for [[id c] (frequencies (map :id all)) :when (> c 1)] id))]
-    (when dup (fail (str "duplicate node id " dup) {:id dup}))
+        all (assign-ids (vec (concat (tag :voice voice) (tag :chain chain) (tag :fx fx)
+                                     (map #(assoc % :section :mod) mod))))
+        dup (first (for [[id c] (frequencies (map :id all)) :when (> c 1)] id))
+        _ (when dup (fail (str "duplicate node id " dup) {:id dup}))
+        by-id (into {} (map (fn [n] [(:id n) n]) all))
+        all (mapv (fn [n]
+                    (if (= :mod (:section n))
+                      (let [[tid tk :as to] (get-in n [:params :to])
+                            t (get by-id tid)]
+                        (when (or (nil? t) (= :mod (:section t)))
+                          (fail (str (:id n) " modulates " tid ", which isn't a node of this patch")
+                                {:path (:path n) :to to :nodes (vec (keys by-id))}))
+                        (when-not (= :live (get-in (nodes/node (:type t)) [:params tk :kind]))
+                          (fail (str (:id n) ": " tk " isn't a live param of " tid)
+                                {:path (:path n) :to to :live (vec (nodes/live-params (:type t)))}))
+                        (when (= :post (:role (nodes/node (:type t))))
+                          (fail (str (:id n) ": " tid " runs per block and can't be modulated")
+                                {:path (:path n) :to to}))
+                        (when (and (= :fx (:place t)) (nodes/uses-note? (:type n)))
+                          (fail (str (:id n) " follows notes, so it can't modulate " tid
+                                     ", which runs once on the sum")
+                                {:path (:path n) :to to}))
+                        (assoc n :place (:place t) :target to))
+                      n))
+                  all)]
     {:voices voices :nodes all}))
 
 (defn validate
@@ -216,15 +252,57 @@
 (defn- node-env [n slot-map]
   (merge globals {"m" (:member n)} (param-exprs n slot-map)))
 
+(defn- mod-var [slot] (str "pm_" slot))
+
 (defn- indent [k lines]
   (str/join "" (map #(str (apply str (repeat k "  ")) % "\n") lines)))
 
 (defn- block-lines
-  "Per-block param application for nodes."
-  [nodes env]
-  (for [n nodes
-        [k tmpl] (sort-by key (:block (nodes/node (:type n))))]
-    (nodes/fill tmpl (assoc (env n) "v" (get (env n) (name k))))))
+  "Per-block param application for nodes, skipping [id k] in skip."
+  ([nodes env] (block-lines nodes env #{}))
+  ([nodes env skip]
+   (for [n nodes
+         [k tmpl] (sort-by key (:block (nodes/node (:type n))))
+         :when (not (contains? skip [(:id n) k]))]
+     (nodes/fill tmpl (assoc (env n) "v" (get (env n) (name k)))))))
+
+(defn- mod-lines
+  "Per sub-block: run modulators, compute each modulated value pm_<slot>,
+   re-apply the target's setter."
+  [mods nodes slot-map env menv]
+  (let [targets (distinct (map :target mods))
+        by-id (into {} (map (fn [n] [(:id n) n]) nodes))]
+    (concat
+      (for [m mods]
+        (str "float " (:member m) "_out = 0.0f; "
+             (nodes/fill (:mod (nodes/node (:type m))) (assoc (env m) "out" (str (:member m) "_out")))))
+      (for [[id k :as t] targets
+            :let [spec (get-in (nodes/node (:type (get by-id id))) [:params k])
+                  slot (get slot-map t)
+                  d (str/join " + " (for [m mods :when (= t (:target m))]
+                                      (str "p[" (get slot-map [(:id m) :amount]) "] * " (:member m) "_out")))]]
+        (str "float const " (mod-var slot) " = jsynth::" (if (nodes/log-scale? spec) "mod_log" "mod_lin")
+             "(p[" slot "], " (float-lit (:min spec)) ", " (float-lit (:max spec)) ", " d ");"))
+      (for [[id k] targets
+            :let [n (get by-id id)
+                  tmpl (get-in (nodes/node (:type n)) [:block k])]
+            :when tmpl]
+        (nodes/fill tmpl (assoc (menv n) "v" (get (menv n) (name k))))))))
+
+(defn- sample-loop
+  "The per-sample loop over body lines, split into modulation sub-blocks
+   when there are modulators. k: indent level of the loop."
+  [k mods nodes slot-map env menv body]
+  (if (seq mods)
+    (str (indent k ["for(int b0 = 0; b0 < n; b0 += jsynth::mod_block) {"
+                    "  int const bn = n - b0 < jsynth::mod_block ? n - b0 : jsynth::mod_block;"])
+         (indent (inc k) (mod-lines mods nodes slot-map env menv))
+         (indent (inc k) ["for(int i = b0; i < b0 + bn; ++i) {"])
+         (indent (+ k 2) body)
+         (indent k ["  }" "}"]))
+    (str (indent k ["for(int i = 0; i < n; ++i) {"])
+         (indent (inc k) body)
+         (indent k ["}"]))))
 
 (defn generate
   "C++ source for layout lo as struct `name`, registered under `name`.
@@ -240,11 +318,23 @@
         envs (into {} (map (fn [n] [(:id n) (node-env n slot-map)]) nodes))
         spec #(nodes/node (:type %))
         env #(get envs (:id %))
+        mods (filter #(= :mod (:section %)) nodes)
+        modded (set (map :target mods))
+        ;; Inside the sample loop, modulated params read pm_<slot>.
+        menvs (into {} (map (fn [n]
+                              [(:id n) (merge (env n)
+                                              (into {} (for [k (nodes/live-params (:type n))
+                                                             :when (modded [(:id n) k])]
+                                                         [(clojure.core/name k) (mod-var (get slot-map [(:id n) k]))])))])
+                            nodes))
+        menv #(get menvs (:id %))
         per-voice (filter #(= :voice (:place %)) nodes)
+        vmods (filter #(= :mod (:section %)) per-voice)
         sources (filter #(= :voice (:section %)) per-voice)
         voice-chain (filter #(= :chain (:section %)) per-voice)
         fx (filter #(= :fx (:place %)) nodes)
-        fx-ticked (remove #(= :post (:role (spec %))) fx)
+        fxmods (filter #(= :mod (:section %)) fx)
+        fx-ticked (remove #(or (= :post (:role (spec %))) (= :mod (:section %))) fx)
         posts (filter #(= :post (:role (spec %))) fx)
         members (fn [ns] (mapcat (fn [n] (cons (str (:class (spec n)) " " (:member n) ";")
                                                (when-let [st (:state (spec n))]
@@ -273,15 +363,14 @@
       "      bool const trig = last_note_ >= 0.0f && note[3] != last_note_;\n"
       "      last_note_ = note[3];\n"
       "      (void)p; (void)pitch; (void)gate; (void)vel; (void)trig;\n"
-      (indent 3 (block-lines per-voice env))
+      (indent 3 (block-lines per-voice env modded))
       (indent 3 (for [n per-voice :when (:prelude (spec n))] (nodes/fill (:prelude (spec n)) (env n))))
-      "      for(int i = 0; i < n; ++i) {\n"
-      "        float acc = 0.0f;\n"
-      (indent 4 (for [n sources] (str "{ float x = 0.0f; " (nodes/fill (:tick (spec n)) (env n)) " acc += x; }")))
-      "        float x = acc;\n"
-      (indent 4 (for [n voice-chain] (nodes/fill (:tick (spec n)) (env n))))
-      "        out[i] += x;\n"
-      "      }\n"
+      (sample-loop 3 vmods per-voice slot-map env menv
+                   (concat ["float acc = 0.0f;"]
+                           (for [n sources] (str "{ float x = 0.0f; " (nodes/fill (:tick (spec n)) (menv n)) " acc += x; }"))
+                           ["float x = acc;"]
+                           (for [n voice-chain] (nodes/fill (:tick (spec n)) (menv n)))
+                           ["out[i] += x;"]))
       "    }\n"
       "  };\n"
       "  voice_t voices_[" nv "];\n"
@@ -295,14 +384,15 @@
       "  void process(float const *p, float *out, int n) override {\n"
       "    for(int i = 0; i < n; ++i) out[i] = 0.0f;\n"
       "    for(int k = 0; k < " nv "; ++k) voices_[k].render(p, p + " note-stride " * k, out, n);\n"
-      (indent 2 (block-lines fx env))
+      (indent 2 (block-lines fx env modded))
       (indent 2 (for [n fx :when (:prelude (spec n))] (nodes/fill (:prelude (spec n)) (env n))))
-      (when (seq fx-ticked)
-        (str "    for(int i = 0; i < n; ++i) {\n"
-             "      float x = out[i];\n"
-             (indent 3 (for [n fx-ticked] (nodes/fill (:tick (spec n)) (env n))))
-             "      out[i] = x;\n"
-             "    }\n"))
+      (when (or (seq fx-ticked) (seq fxmods))
+        (sample-loop 2 fxmods fx slot-map env menv
+                     (concat ["float x = out[i];"]
+                             (for [n fx-ticked] (nodes/fill (:tick (spec n)) (menv n)))
+                             ["out[i] = x;"])))
+      ;; Post nodes run per block on the whole buffer; a modulated post
+      ;; param would need sub-blocks there too, so they read p[] directly.
       (indent 2 (for [n posts] (nodes/fill (:post (spec n)) (env n))))
       "  }\n"
       "};\n"
