@@ -209,3 +209,10 @@ PortAudio then finds no device, and `:auto` silently falls back to the
 PipeWire's plugin directory. Without a running PipeWire server (SSH, VMs) it
 fails with `Unanticipated host error` instead. Check the `driver:` line the
 demos print.
+
+### AOT builds leak ~70 MB per build into TMPDIR
+
+`jank compile` leaves `jank-main-*.o` (about 70 MB) and `jank-compile-*`
+directories in `$TMPDIR`. On a tmpfs `/tmp` a few `./run-tests` runs fill it
+and builds die with "Disk quota exceeded". `build.sh` points `TMPDIR` at
+`target/tmp` and removes it when done.
