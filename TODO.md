@@ -80,7 +80,10 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 - [x] step sequencer driven by the sample clock (engine.hpp `sequencer`,
       `jank-synth.seq`, editor grid; test checks onsets to the sample)
 - [ ] sequencer: swing, per-step params (p-locks), save patterns with presets
-- [ ] MIDI input
+- [x] MIDI input (ALSA sequencer client in libjanksynth, `jank-synth.midi`
+      pump!/learn!, editor pumps per tick; tested with injected events.
+      Untested against a real device: the sandbox has no /dev/snd/seq)
+- [ ] MIDI: pitch bend and mod wheel routed into patches; learn from the UI
 - [ ] granular player on a loaded WAV
 
 ## M4
