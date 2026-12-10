@@ -15,7 +15,8 @@
   (:refer-clojure :exclude [set!])
   (:require [jank-synth.compile :as c]
             [jank-synth.engine :as e]
-            [jank-synth.nodes :as nodes]))
+            [jank-synth.nodes :as nodes]
+            [jank-synth.samples :as samples]))
 
 ;; :patch the data, :layout its slots, :structure, :name the C++ struct,
 ;; :cache {[structure bank] name} of already compiled code.
@@ -26,7 +27,9 @@
 (defonce history (atom {:undo [] :redo []}))
 (def max-history 100)
 
-(defn start! ([] (e/start!)) ([opts] (e/start! opts)))
+(defn start!
+  ([] (start! {}))
+  ([opts] (let [r (e/start! opts)] (samples/ensure-default!) r)))
 (defn stop! [] (e/stop!))
 
 (defn- write-values! [lo]
@@ -112,6 +115,14 @@
       (swap-in! nxt)
       (swap! history (fn [{:keys [undo redo]}] {:undo (conj undo cur) :redo (pop redo) :last-key nil}))
       nxt)))
+
+(defn reload!
+  "Start a fresh instance of the current patch (same compiled code), with a
+   crossfade: nodes re-run init, so samples loaded since are picked up."
+  []
+  (when-let [nm (:name @state)]
+    (e/load! nm)
+    nm))
 
 (defn patch [] (:patch @state))
 
