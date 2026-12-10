@@ -33,10 +33,15 @@ namespace jsynth
   bool has_patch(char const *name);
   patch *make_patch(char const *name);
 
+  // `new T()`, not `new T`: several DaisySP classes have empty constructors
+  // and an Init() that leaves members unset (StringVoice's trig_), so
+  // default-initialised patches started with garbage (a string playing
+  // before any note). Generated patches declare no constructor, so value
+  // initialisation zeroes the whole object, members included, first.
   template <typename T>
   patch *construct()
   {
-    return new T;
+    return new T();
   }
 
   // Generated code: static bool r = jsynth::register_type<patch_v3>("patch_v3");
