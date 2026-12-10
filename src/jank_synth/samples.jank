@@ -1,0 +1,71 @@
+(ns jank-synth.samples
+  "Named sample buffers that patches read, e.g. the granular player's
+   :sample param. Loading happens on the calling thread, never on audio;
+   patches keep a reference, so reloading a name affects patches compiled
+   or loaded afterwards and never frees audio a patch is playing.
+
+     (samples/load-wav! \"voice\" \"/path/to/voice.wav\")
+     (samples/tone! \"tone\" 261.63 2.0)       ; C4 sine, 2 s
+     (synth/load-patch! {:voice [:granular {:sample \"voice\" :speed 0.5}]})
+
+   The granular player plays a sample at its own pitch on C4; other notes
+   transpose it (:track 1). The editor loads every WAV in samples/ at
+   startup (load-dir!)."
+  (:require [clojure.string :as str]
+            [jank-synth.engine :as e])
+  (:include "jank_synth/patch.hpp"))
+
+(defn- check-name! [nm]
+  (when-not (and (string? nm) (re-matches #"[A-Za-z0-9_.-]{1,64}" nm))
+    (throw (ex-info (str "jank-synth: sample name must be letters, digits, _ . -; got " (pr-str nm))
+                    {:name nm}))))
+
+(defn load-wav!
+  "Load a WAV file (PCM 16/24/32 or float, any channels: mixed to mono),
+   resampled to the engine rate, as sample `nm`. Returns its length."
+  [nm path]
+  (check-name! nm)
+  (when-not (cpp/jsynth.sample_load_wav nm (str path) (cpp/cast cpp/double (e/sample-rate)))
+    (throw (ex-info (str "jank-synth: " (cpp/jsynth.sample_error)) {:name nm :path path})))
+  (cpp/jsynth.sample_length (cpp/jsynth.sample_get nm)))
+
+(defn tone!
+  "Make sample `nm`: a sine at hz for seconds (default 1)."
+  ([nm hz] (tone! nm hz 1.0))
+  ([nm hz seconds]
+   (check-name! nm)
+   (cpp/jsynth.sample_tone nm (cpp/cast cpp/double hz) (cpp/cast cpp/double seconds)
+                           (cpp/cast cpp/double (e/sample-rate)))
+   nm))
+
+(defn save-wav!
+  "Write sample `nm` as 16-bit mono WAV."
+  [nm path]
+  (when-not (cpp/jsynth.sample_save_wav nm (str path) (cpp/cast cpp/double (e/sample-rate)))
+    (throw (ex-info (str "jank-synth: " (cpp/jsynth.sample_error)) {:name nm :path path})))
+  path)
+
+(defn known? [nm] (cpp/jsynth.sample_known nm))
+(defn names [] (vec (remove str/blank? (str/split-lines (str (cpp/jsynth.sample_names))))))
+(defn length "Length in samples, 0 if unknown." [nm]
+  (if (known? nm) (cpp/jsynth.sample_length (cpp/jsynth.sample_get nm)) 0))
+
+(def dir "samples")
+
+(defn load-dir!
+  "Load every .wav in dir (default samples/) as a sample named after the
+   file without .wav. Returns {name length-or-error-message}; a bad file
+   doesn't stop the others."
+  ([] (load-dir! dir))
+  ([d]
+   (into (sorted-map)
+         (for [f (str/split-lines (str (cpp/jsynth.list_dir (str d))))
+               :let [[_ nm] (re-matches #"([A-Za-z0-9_.-]{1,64})\.[wW][aA][vV]" f)]
+               :when nm]
+           [nm (try (load-wav! nm (str d "/" f))
+                    (catch cpp/jank.runtime.object_ref ex (ex-message ex)))]))))
+
+(defn ensure-default!
+  "Make sure the default sample \"tone\" (C4 sine, 1 s) exists."
+  []
+  (when-not (known? "tone") (tone! "tone" 261.63 1.0)))
