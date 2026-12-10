@@ -245,3 +245,28 @@ positional (`:osc`, `:osc-2`), so removing the first oscillator renamed the
 second under a modulator pointing at it. With modulators present, edits now
 pin numbered ids explicitly before changing the patch, and removing a node
 removes the modulators aimed at it.
+
+## M3: samples and the granular player
+
+Samples live in `libjanksynth.so` (`samples.cpp`) as
+`std::shared_ptr<std::vector<float>>` in a name → buffer table. A generated
+patch copies the pointer in `init` (control thread), so the audio thread
+never touches the table or a refcount, and replacing a sample while a patch
+plays it frees nothing: the old buffer dies with the patch, which the
+control thread deletes. The test replaces a playing sample with one an
+octave lower and checks the patch keeps its pitch until `reload!`.
+
+DaisySP's `GranularPlayer` indexes `sample[idxSpeed + idxTransp]` with a
+single wrap, so it can read up to one grain past the end. Buffers carry a
+cyclic tail of 96000 samples (the longest grain at 192 kHz), not counted in
+the length.
+
+The `:sample` param is a new `:text` kind: validated as a plain name and
+pasted into C++ as a string literal, so changing it recompiles, like a
+static param. A missing sample is a silent buffer, not an error, so a
+patch can be loaded before its samples.
+
+AOT caught a dependency the JIT run hid: `samples.jank` used the C++
+directory lister defined by a `cpp/raw` in `presets.jank`, which only
+resolved when presets happened to be loaded first. The lister now lives in
+`samples.cpp`.

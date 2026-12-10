@@ -15,11 +15,10 @@ for jank.
 
 **Status: prototype (milestones M0–M2 and part of M3 of
 [PLAN.md](PLAN.md)).** Patches are jank data compiled to C++ at runtime. A
-patch editor, polyphony, 24 node types, LFO/envelope modulation,
+patch editor, polyphony, 25 node types, LFO/envelope modulation,
 MIDI input, a step sequencer, presets,
 undo and a computer-keyboard piano work and are tested headless. Tested on
-Fedora 44 with PipeWire. Parallel paths, a granular player and plugin
-export are next. See [TODO.md](TODO.md).
+Fedora 44 with PipeWire. Parallel paths and plugin export are next. See [TODO.md](TODO.md).
 
 ## Requirements
 
@@ -150,9 +149,18 @@ Sources (`:voice`):
 | `:string` | plucked string model: `:structure`, `:brightness`, `:damping`, `:level` |
 | `:modal` | struck bar/bell model: `:structure`, `:brightness`, `:damping`, `:level` |
 | `:kick`, `:snare`, `:hihat` | drums at their own `:freq` (not the note); `:decay`, `:tone`/`:snappy`/`:noise`, `:level` |
+| `:granular` | granular player: `:sample` name, `:speed` (negative plays backwards), `:grain` ms, `:transpose`, `:track` (how far pitch follows the note), `:level` |
 
 String, modal and drums are struck on each note and decay by themselves; an
 `:adsr` with long release lets them ring.
+
+The granular player reads a named sample. The editor loads every WAV in
+`samples/` at startup, named after the file (`samples/voice.wav` is
+`"voice"`); from the REPL use `(samples/load-wav! "name" "path.wav")`. Any
+bit depth, rate and channel count works: files are mixed to mono and
+resampled. A sample plays at its own pitch on C4. Patches keep the buffer
+they started with, so reloading a sample takes effect on the next compile
+or `(synth/reload!)`.
 
 Processors (`:chain` or `:fx`):
 
@@ -194,7 +202,7 @@ update every 32 samples (0.7 ms). The editor's **Add** puts modulators
 in a Modulation section with buttons to pick the target.
 
 Presets in `patches/`: `init`, `acid`, `supersaw`, `wind`, `pluck`,
-`bells`, `drums`, `fold`, `wobble`.
+`bells`, `drums`, `fold`, `wobble`, `grains`.
 
 Patches are checked before any C++ is generated. Errors are `ex-info` with
 the `:path` of the bad node, e.g. `[:chain 0]`, and the allowed range or
@@ -382,10 +390,11 @@ multi-line forms fail there.
 
 ```
 examples/jank_synth/  editor, spike, demo, soak, recompile_bench, dev_*
-native/jank_synth/    engine.hpp, patch.hpp, registry.cpp, midi.cpp
-src/jank_synth/       engine, nodes, compile, core, presets, seq, midi, ui
+native/jank_synth/    engine.hpp, patch.hpp, registry.cpp, samples.cpp, midi.cpp
+src/jank_synth/       engine, nodes, compile, core, presets, samples, seq, midi, ui
 patches/              EDN presets
-test/jank_synth/      engine, spike, compile, presets, editor, edits, seq, midi tests
+samples/              WAVs loaded at editor start (granular player)
+test/jank_synth/      engine, spike, compile, presets, editor, edits, seq, midi, samples tests
 docs/                 findings.md (measurements), gotchas.md (pitfalls)
 vendor/DaisySP        submodule
 scripts/env.sh        compiler flags; builds target/*.so
