@@ -91,7 +91,7 @@
         lo0 (c/layout nodes 0)
         lo1 (c/layout nodes 1)]
     (check "bank 0 slots from 64" (= 64 (apply min (vals (:slots lo0)))))
-    (check "bank 1 slots from 288" (= 288 (apply min (vals (:slots lo1)))))
+    (check "bank 1 slots from 286" (= 286 (apply min (vals (:slots lo1)))))
     (check "value placed" (= 800 (get (:values lo0) (get (:slots lo0) [:svf :cutoff]))))
     (check "default filled" (= 0.2 (get (:values lo0) (get (:slots lo0) [:svf :res]))))
     (check "static params get no slot" (nil? (get (:slots lo0) [:osc :shape]))))
@@ -193,7 +193,22 @@
           lag (+ 50 (first (keep-indexed (fn [i c] (when (>= c (* 0.9 best)) i)) cs)))]
       (check (str label " rings after the burst, peak " peak) (and finite? (> peak 0.005) (< peak 10)))
       (check (str label " rings at the note, period " lag) (<= 214 lag 222))))
+  ;; Pitch bend moves every voice; the mod wheel drives :wheel modulators.
   (synth/note-on! 57 1.0)
+  (synth/bend! 12)
+  (render {:voice [:osc {:shape :sine :level 0.5}]} 48000)
+  (let [s (e/offline-samples 0 48000)
+        crossings (count (filter (fn [[a b]] (and (<= a 0.0) (> b 0.0))) (partition 2 1 s)))]
+    (check (str "bend +12: A4 = 440 Hz, got " crossings) (<= 438 crossings 442)))
+  (synth/bend! 0)
+  (let [p {:voice [:osc {:shape :sine :level 0.5}] :mod [[:wheel {:to [:osc :level] :amount -0.5}]]}]
+    (synth/wheel! 0)
+    (let [a (:peak (render p 4800))]
+      (synth/wheel! 1)
+      (let [b (:peak (e/render! 4800))]
+        (check (str "wheel 0 leaves level, peak " a) (< (abs (- a 0.5)) 0.02))
+        (check (str "wheel 1 halves range: level 0, peak " b) (< b 0.01))))
+    (synth/wheel! 0))
   ;; Sine level and pitch.
   (let [{:keys [peak rms]} (render {:voice [:osc {:shape :sine :level 0.5}]} 48000)]
     (check "sine peak = level" (< (abs (- peak 0.5)) 0.02))

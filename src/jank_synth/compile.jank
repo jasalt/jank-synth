@@ -40,9 +40,10 @@
    Param slots in the engine's float array:
      4k..4k+3  pitch (Hz), gate (0/1), velocity (0..1), note counter for
                voice k (0..15); slots 0..3 are voice 0
-     64..287 (bank 0) and 288..511 (bank 1): :live node params, shared by
+     64..285 (bank 0) and 286..507 (bank 1): :live node params, shared by
                all voices. Consecutive patches alternate banks, so the old
-               patch keeps reading its own values during the crossfade."
+               patch keeps reading its own values during the crossfade.
+     508, 509  pitch bend (semitones) and mod wheel (0..1), all voices."
   (:require [clojure.string :as str]
             [jank-synth.nodes :as nodes]))
 
@@ -53,7 +54,9 @@
   [v k]
   (+ (* note-stride v) (get {:pitch 0 :gate 1 :velocity 2 :note 3} k)))
 (def reserved {:pitch 0 :gate 1 :velocity 2 :note 3})
-(def bank-size 224)
+(def bank-size 222)
+;; Performance controllers after the banks (patch.hpp ctl_bend, ctl_wheel).
+(def ctl-slots {:bend 508 :wheel 509})
 (defn bank-base [bank] (+ 64 (* bank-size bank)))
 
 ;; ---- normalise and validate -------------------------------------------------
@@ -286,7 +289,8 @@
                          (get (:values p) (get values k)))])))
 
 (def ^:private globals
-  {"sr" "sr_" "pitch" "pitch" "gate" "gate" "trig" "trig" "vel" "vel"})
+  {"sr" "sr_" "pitch" "pitch" "gate" "gate" "trig" "trig" "vel" "vel"
+   "wheel" "p[jsynth::ctl_wheel]"})
 
 (defn- node-env [n slot-map]
   (merge globals {"m" (:member n)} (param-exprs n slot-map)))
@@ -420,7 +424,8 @@
       "    void render(float const *p, float const *note, float *out, int n) {\n"
       ;; A voice that never played has pitch 0; physical models misbehave
       ;; at 0 Hz (string: ~0.15 peak noise with no note).
-      "      float const pitch = note[0] > 0.0f ? note[0] : 440.0f;\n"
+      ;; Pitch bend (semitones, all voices) scales every voice's pitch.
+      "      float const pitch = (note[0] > 0.0f ? note[0] : 440.0f) * exp2f(p[jsynth::ctl_bend] * (1.0f / 12.0f));\n"
       "      bool const gate = note[1] > 0.5f;\n"
       "      float const vel = note[2];\n"
       ;; A new patch adopts the current note without retriggering; its

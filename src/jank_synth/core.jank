@@ -200,6 +200,16 @@
      (e/set-param! (c/note-slot v :note) counter)
      v)))
 
+(defn bend!
+  "Pitch bend of every voice, in semitones (MIDI maps the wheel to ±2)."
+  [semitones]
+  (e/set-param! (:bend c/ctl-slots) semitones))
+
+(defn wheel!
+  "Mod wheel, 0..1: drives :wheel modulators."
+  [x]
+  (e/set-param! (:wheel c/ctl-slots) x))
+
 (defn note-off!
   "Release note n, or every note."
   ([]

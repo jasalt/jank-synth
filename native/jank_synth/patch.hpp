@@ -18,6 +18,10 @@ namespace jsynth
   // counter of voice v (see src/jank_synth/compile.jank).
   constexpr int max_voices = 16;
   constexpr int note_stride = 4;
+  // Performance controllers shared by all voices, after the two param banks
+  // (64..507): pitch bend in semitones and mod wheel 0..1.
+  constexpr int ctl_bend = 508;
+  constexpr int ctl_wheel = 509;
 
   // Modulation (generated code): move v by d (-1..1 per modulator, summed)
   // of the param's range, in the same linear or log space as its slider.

@@ -422,6 +422,14 @@
     :params {:amount {:kind :live :default 0.3 :min -1 :max 1}}
     :mod "{out} = {vel};"}
 
+   :wheel
+   {:doc "Mod wheel modulator (MIDI CC 1, or synth/wheel!): 0..1"
+    :role :mod
+    :class "float"
+    :init "{m} = 0.0f;"
+    :params {:amount {:kind :live :default 0.5 :min -1 :max 1}}
+    :mod "{out} = {wheel};"}
+
    :keytrack
    {:doc "Key tracking: moves its :to param with note pitch (0 at C4, ±1 at ±5 octaves)"
     :role :mod
