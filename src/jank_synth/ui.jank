@@ -54,12 +54,17 @@
 (defn- drop-empty-mod [p]
   (if (and (contains? p :mod) (empty? (:mod p))) (dissoc p :mod) p))
 
-(defn- pin-ids
-  "With modulators, give numbered default ids (:osc-2) explicitly, so
-   moving or removing a node of the same type can't renumber them under a
-   modulator's :to."
+(defn- graph-refs?
+  "Does any :chain/:fx node read another by id (:from, :of)?"
   [p]
-  (if (seq (:mod p))
+  (some #(let [ps (second %)] (or (:from ps) (:of ps))) (concat (:chain p) (:fx p))))
+
+(defn- pin-ids
+  "With modulators or parallel paths, give numbered default ids (:osc-2)
+   explicitly, so moving or removing a node of the same type can't
+   renumber them under a modulator's :to or a :from/:of."
+  [p]
+  (if (or (seq (:mod p)) (graph-refs? p))
     (let [ns (c/validate p)
           dup-types (set (for [[t k] (frequencies (map :type ns)) :when (> k 1)] t))]
       (reduce (fn [p {:keys [id type path params]}]
@@ -74,13 +79,32 @@
   [p section i]
   (:id (first (filter #(= [section i] (:path %)) (c/validate p)))))
 
+(defn- drop-refs
+  "Nodes of section that read id stop doing so: :from id goes (they read
+   the previous node again), id leaves a mixer's :of (an empty :of
+   becomes [:in])."
+  [p section id]
+  (if (#{:chain :fx} section)
+    (update p section
+            (fn [ns] (mapv (fn [[t ps]]
+                             (if (map? ps)
+                               [t (cond-> ps
+                                    (= id (:from ps)) (dissoc :from)
+                                    (:of ps) (update :of (fn [of] (let [of (vec (remove #{id} of))]
+                                                                   (if (seq of) of [:in])))))]
+                               [t ps]))
+                           ns)))
+    p))
+
 (defn remove-node
-  "Remove the node at [section i], and any modulators aimed at it."
+  "Remove the node at [section i], any modulators aimed at it and any
+   :from/:of reads of it."
   [p section i]
   (let [p (pin-ids (with-sections p))
         id (node-id-at p section i)
         v (get p section)
-        p (assoc p section (vec (concat (subvec v 0 i) (subvec v (inc i)))))]
+        p (assoc p section (vec (concat (subvec v 0 i) (subvec v (inc i)))))
+        p (drop-refs p section id)]
     (drop-empty-mod
       (if (and (contains? p :mod) (not= :mod section))
         (update p :mod (fn [ms] (vec (remove #(= id (first (:to (second %)))) ms))))
@@ -120,8 +144,13 @@
             (or (first (keep-indexed #(when (= :post (:role (nodes/node (first %2)))) %1) v))
                 (count v)))
         ;; A new modulator needs a target: the first live param of the
-        ;; first voice-chain node it can drive (else of any node).
-        params (if (= :mod role)
+        ;; first voice-chain node it can drive (else of any node). A new
+        ;; mixer mixes the dry input with the node before it.
+        params (cond
+                 (= :mix type)
+                 (let [prev (when (pos? k) (:id (first (filter #(= [section (dec k)] (:path %)) (c/validate p)))))]
+                   {:of (if prev [:in prev] [:in])})
+                 (= :mod role)
                  (let [ns (remove #(= :mod (:section %)) (c/validate p))
                        ok? #(and (not= :post (:role (nodes/node (:type %))))
                                  (seq (nodes/live-params (:type %)))
@@ -130,7 +159,8 @@
                              (first (filter ok? ns)))]
                    (when-not t (throw (ex-info (str "no param for " type " to modulate") {:type type})))
                    {:to [(:id t) (default-target-param (:type t))]})
-                 {})]
+                 :else {})
+        v (get p section [])]
     (assoc p section (vec (concat (subvec v 0 k) [[type params]] (subvec v k))))))
 
 (defn- post? [node] (= :post (:role (nodes/node (first node)))))
@@ -141,7 +171,9 @@
   [p section i]
   (let [p (pin-ids (with-sections p))
         p (update p :fx #(vec (or % [])))
-        node (get-in p [section i])
+        [t ps] (get-in p [section i])
+        ;; Its :from/:of named nodes of the section it leaves.
+        node [t (cond-> (dissoc (or ps {}) :from) (:of ps) (assoc :of [:in]))]
         p (remove-node p section i)
         p (if (= section :chain)
             (update p :fx #(vec (cons node %)))
@@ -224,6 +256,39 @@
                          :on {:clicked (fn [] (retarget [tid k]))}}]))
       [:QWidget {:key "pad" :stretch 1}]])))
 
+(defn- input-row
+  "Buttons choosing what a :chain/:fx node reads: the previous node (the
+   default), the section input, or an earlier node; for a mixer, toggles
+   for up to four inputs."
+  [{:keys [id type path section params]}]
+  (let [earlier (->> (get-in @synth/state [:layout :nodes])
+                     (filter #(= section (:section %)))
+                     (take-while #(not= id (:id %)))
+                     (map :id))
+        mix? (= :mix type)
+        of (vec (:of params))
+        src (:from params)
+        set-param (fn [k v] (edit! #(pin-ids
+                                      (update-in (with-sections %) (conj path 1)
+                                                 (fn [ps] (if (nil? v) (dissoc (or ps {}) k) (assoc (or ps {}) k v)))))))
+        choices (cons :in earlier)]
+    [:QWidget {:key "input" :layout [:hbox {:margins 0 :spacing 2}]}
+     [:QLabel {:text (if mix? "mix of" "input") :minimum-size {:width 70 :height 0}}]
+     (when-not mix?
+       [:QPushButton {:key "prev" :text "prev" :checkable true :checked (nil? src)
+                      :object-name (wname :from id :prev)
+                      :on {:clicked (fn [] (set-param :from nil))}}])
+     (for [c choices]
+       [:QPushButton {:key (name c) :text (name c) :checkable true
+                      :checked (if mix? (boolean (some #{c} of)) (= c src))
+                      :object-name (wname (if mix? :of :from) id c)
+                      :on {:clicked (fn []
+                                      (if mix?
+                                        (let [new (if (some #{c} of) (vec (remove #{c} of)) (conj of c))]
+                                          (when (<= 1 (count new) 4) (set-param :of new)))
+                                        (set-param :from c)))}}])
+     [:QWidget {:key "pad" :stretch 1}]]))
+
 (defn- node-panel [{:keys [id type path] :as node}]
   (let [[section i] path
         doc (:doc (nodes/node type))
@@ -243,6 +308,10 @@
                 "fx" #(move-to-fx % section i)))
       (button "✕" "remove" #(remove-node % section i))]
      (when (= :mod section) (mod-target-rows node))
+     (when (and (#{:chain :fx} section) (= :process (:role (nodes/node type)))
+                (or (= :mix type) (seq (filter #(and (= section (:section %)) (not= id (:id %)))
+                                               (get-in @synth/state [:layout :nodes])))))
+       (input-row node))
      (for [k (nodes/param-keys type)] (param-row node k))]))
 
 (def section-titles

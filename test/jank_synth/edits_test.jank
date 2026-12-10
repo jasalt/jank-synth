@@ -43,6 +43,26 @@
   ;; Chain/fx moves still work.
   (let [q (ui/move-to-fx {:voice [:osc] :chain [[:svf] [:delay] [:limiter]]} :chain 1)]
     (check "move-to-fx" (and (= [:svf] (types (:chain q))) (= [:delay :limiter] (types (:fx q))))))
+  ;; Parallel paths.
+  (let [g {:voice [:osc] :chain [[:svf] [:svf {:from :in}] [:mix {:of [:svf :svf-2]}] [:adsr]]}]
+    (check "graph valid" (valid? g))
+    (let [q (ui/remove-node g :chain 0)]
+      (check (str "removing a mixed node drops it from :of: " (pr-str q))
+             (and (valid? q) (= [:svf-2] (get-in q [:chain 1 1 :of])))))
+    (let [q (ui/remove-node g :chain 1)]
+      (check (str "removing the other keeps ids: " (pr-str q))
+             (and (valid? q) (= [:svf] (get-in q [:chain 1 1 :of])))))
+    (let [q (ui/remove-node {:voice [:osc] :chain [[:svf] [:ladder {:from :svf}] [:mix {:of [:svf]}]]} :chain 0)]
+      (check (str "removing a :from source falls back to prev, empty :of to [:in]: " (pr-str q))
+             (and (valid? q) (nil? (get-in q [:chain 0 1 :from])) (= [:in] (get-in q [:chain 1 1 :of])))))
+    (let [q (ui/move-node g :chain 2 1)]
+      (check "moves keep ids pinned" (= :svf-2 (get-in q [:chain 1 1 :id]))))
+    (let [q (ui/add-node {:voice [:osc] :chain [[:svf] [:adsr]]} :mix)]
+      (check (str "new mixer reads :in and the node before: " (pr-str q))
+             (and (valid? q) (= [:in :adsr] (get-in q [:chain 2 1 :of])))))
+    (let [q (ui/move-to-fx {:voice [:osc] :chain [[:svf] [:ladder {:from :in}] [:adsr]] :fx [[:delay]]} :chain 1)]
+      (check (str "move-to-fx drops cross-section :from: " (pr-str q))
+             (and (valid? q) (nil? (get-in q [:fx 0 1 :from]))))))
   (if (empty? @failures)
     (println "editor edits with modulators passed")
     (do (doseq [f @failures] (println "FAILED:" f))
