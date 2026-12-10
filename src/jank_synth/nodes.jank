@@ -56,7 +56,9 @@
              :pw {:kind :live :default 0.5 :min 0.05 :max 0.95}
              :level {:kind :live :default 1 :min 0 :max 1}}
     :block {:shape "{m}.SetWaveform({v});"
-            :detune "{m}.SetFreq({pitch} * powf(2.0f, {v} / 12.0f));"
+            ;; Above Nyquist the PolyBLEP phase step passes 1 and the
+            ;; output turns NaN (note 125 + 48 st); keep it under 0.45 sr.
+            :detune "{m}.SetFreq(fminf({pitch} * powf(2.0f, {v} / 12.0f), 0.45f * {sr}));"
             :pw "{m}.SetPw({v});"
             :level "{m}.SetAmp({v});"}
     :tick "x = {m}.Process();"}
@@ -79,7 +81,7 @@
              :index {:kind :live :default 1 :min 0 :max 8}
              :detune {:kind :live :default 0 :min -48 :max 48 :unit "st"}
              :level {:kind :live :default 0.8 :min 0 :max 1}}
-    :block {:detune "{m}.SetFrequency({pitch} * powf(2.0f, {v} / 12.0f));"
+    :block {:detune "{m}.SetFrequency(fminf({pitch} * powf(2.0f, {v} / 12.0f), 0.45f * {sr}));"
             :ratio "{m}.SetRatio({v});"
             :index "{m}.SetIndex({v});"}
     :tick "x = {m}.Process() * {level};"}

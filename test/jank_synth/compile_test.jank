@@ -193,6 +193,15 @@
           lag (+ 50 (first (keep-indexed (fn [i c] (when (>= c (* 0.9 best)) i)) cs)))]
       (check (str label " rings after the burst, peak " peak) (and finite? (> peak 0.005) (< peak 10)))
       (check (str label " rings at the note, period " lag) (<= 214 lag 222))))
+  ;; A pitch above Nyquist (high note + 48 st detune, or a bend on top)
+  ;; turned PolyBLEP oscillators into NaN; pitch is capped at 0.45 sr.
+  (synth/note-off!)
+  (synth/bend! 2)
+  (synth/note-on! 127 1.0)
+  (let [r (render {:voice [:osc {:shape :saw :detune 48}] :chain [[:svf {:res 1 :cutoff 16000}]]} 4800)]
+    (check (str "osc above Nyquist stays finite, peak " (:peak r)) (and (:finite? r) (< (:peak r) 10))))
+  (synth/bend! 0)
+  (synth/note-off!)
   ;; Spectrum: a 0.5 sine at A5 (880 Hz) peaks in the band holding 880 Hz at
   ;; about -6 dB; far bands are much lower.
   (synth/note-on! 81 1.0)

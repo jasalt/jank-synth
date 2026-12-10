@@ -425,7 +425,8 @@
       ;; A voice that never played has pitch 0; physical models misbehave
       ;; at 0 Hz (string: ~0.15 peak noise with no note).
       ;; Pitch bend (semitones, all voices) scales every voice's pitch.
-      "      float const pitch = (note[0] > 0.0f ? note[0] : 440.0f) * exp2f(p[jsynth::ctl_bend] * (1.0f / 12.0f));\n"
+      ;; Capped below Nyquist: pitched DaisySP nodes go NaN above it.
+      "      float const pitch = fminf((note[0] > 0.0f ? note[0] : 440.0f) * exp2f(p[jsynth::ctl_bend] * (1.0f / 12.0f)), 0.45f * sr_);\n"
       "      bool const gate = note[1] > 0.5f;\n"
       "      float const vel = note[2];\n"
       ;; A new patch adopts the current note without retriggering; its
