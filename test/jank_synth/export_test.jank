@@ -58,6 +58,8 @@
                   :on (str "on " a " " b)
                   :off (str "off " a)
                   :param (str "param " a " " b)
+                  :bend (let [v (+ 8192 (int (* 8192 (/ a 2.0))))] (str "midi 224 " (bit-and v 127) " " (bit-shift-right v 7)))
+                  :wheel (str "midi 176 1 " (int (* 127 a)))
                   (:render :warm) (str "render " a)))]
     (spit (str dir "/script.txt") (str (str/join "\n" lines) "\n"))
     (let [rc (cpp/jsynth.run_command (str "'" host "' '" plugin "' '" dir "/script.txt' '" dir "/out.f32' > '" dir "/host.log' 2>&1"))]
@@ -69,6 +71,9 @@
         (case op
           :on (do (synth/note-on! a b) (recur (rest steps) off diff peak))
           :off (do (synth/note-off! a) (recur (rest steps) off diff peak))
+          :bend (do (synth/bend! (* 2.0 (/ (- (+ 8192 (int (* 8192 (/ a 2.0)))) 8192) 8192.0)))
+                    (recur (rest steps) off diff peak))
+          :wheel (do (synth/wheel! (/ (int (* 127 a)) 127.0)) (recur (rest steps) off diff peak))
           :param (let [{:keys [node param]} (nth ps a)]
                    (synth/set! node param b)
                    (recur (rest steps) off diff peak))
@@ -140,8 +145,11 @@
                 :voice [:osc {:shape :saw :level 0.5}]
                 :chain [[:svf {:id :body :cutoff 500}] [:svf {:id :air :mode :band :cutoff 2500 :from :in}]
                         [:mix {:of [:body :air] :b 0.5}] [:adsr {}]]
-                :fx [[:delay {:time 0.05 :mix 1}] [:mix {:of [:in :delay] :b 0.3}]]}
-               [[:on 48 1.0] [:render 4800] [:on 55 0.6] [:render 4800] [:off 48] [:off 55] [:render 4800]])
+                :fx [[:delay {:time 0.05 :mix 1}] [:mix {:of [:in :delay] :b 0.3}]]
+                :mod [[:wheel {:to [:body :cutoff] :amount 0.4}]]}
+               ;; Pitch bend and mod wheel arrive as MIDI in the plugin.
+               [[:on 48 1.0] [:render 4800] [:on 55 0.6] [:bend -1.5] [:wheel 0.7] [:render 4800]
+                [:bend 0] [:wheel 0] [:off 48] [:off 55] [:render 4800]])
     ;; Struck physical model and drums.
     (roundtrip host "struck"
                {:voices 3 :voice [:string {}] :chain [[:adsr {:release 1}]]}

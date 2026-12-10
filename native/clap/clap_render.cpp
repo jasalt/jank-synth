@@ -5,6 +5,7 @@
 //   on KEY VEL         note on (velocity 0..1) at the next render
 //   off KEY            note off
 //   param ID VALUE     set CLAP param
+//   midi B0 B1 B2      raw MIDI message (decimal bytes)
 // Writes the left channel as raw 32-bit floats. Prints the plugin's id and
 // param list to stdout.
 #include <clap/clap.h>
@@ -70,8 +71,10 @@ int main(int argc, char **argv)
   std::ofstream out(argv[3], std::ios::binary);
   std::vector<clap_event_note_t> notes_ev;
   std::vector<clap_event_param_value_t> params_ev;
+  std::vector<clap_event_midi_t> midi_ev;
   notes_ev.reserve(1024);
   params_ev.reserve(1024);
+  midi_ev.reserve(1024);
   clap_input_events_t const in = { nullptr, ev_size, ev_get };
   clap_output_events_t const outev = { nullptr, out_push };
   std::string line;
@@ -92,6 +95,17 @@ int main(int argc, char **argv)
       e.note_id = -1; e.port_index = 0; e.channel = 0; e.key = int16_t(key); e.velocity = vel;
       notes_ev.push_back(e);
       pending.push_back(&notes_ev.back().header);
+    }
+    else if(cmd == "midi")
+    {
+      int b0 = 0, b1 = 0, b2 = 0;
+      ls >> b0 >> b1 >> b2;
+      clap_event_midi_t e{};
+      e.header = { sizeof e, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0 };
+      e.port_index = 0;
+      e.data[0] = uint8_t(b0); e.data[1] = uint8_t(b1); e.data[2] = uint8_t(b2);
+      midi_ev.push_back(e);
+      pending.push_back(&midi_ev.back().header);
     }
     else if(cmd == "param")
     {

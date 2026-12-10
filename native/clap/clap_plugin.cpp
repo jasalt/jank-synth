@@ -132,6 +132,11 @@ namespace
           if(st == 0x90 && e->data[2] > 0) note_on(e->data[1], e->data[2] / 127.0);
           else if(st == 0x80 || st == 0x90) note_off(e->data[1]);
           else if(st == 0xB0 && e->data[1] == 123) note_off(-1);
+          // Mod wheel drives :wheel modulators, as in the engine.
+          else if(st == 0xB0 && e->data[1] == 1) params[jsynth::ctl_wheel] = e->data[2] / 127.0f;
+          // Pitch bend, 14 bits centred on 8192: ±2 semitones.
+          else if(st == 0xE0)
+            params[jsynth::ctl_bend] = 2.0f * float((e->data[2] << 7 | e->data[1]) - 8192) / 8192.0f;
           break;
         }
         case CLAP_EVENT_PARAM_VALUE:
