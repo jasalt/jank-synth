@@ -8,7 +8,7 @@
 
 namespace jsynth
 {
-  constexpr int max_params = 256;
+  constexpr int max_params = 512;
   constexpr int max_block = 256;     // internal processing chunk
   constexpr int scope_size = 1 << 14; // power of two
 
