@@ -1,0 +1,8 @@
+{:voices 4
+ :voice [:granular {:sample "voice" :speed 0.25 :grain 120 :level 0.9}]
+ :chain [[:svf {:cutoff 3000 :res 0.1}]
+         [:adsr {:attack 0.3 :decay 0.5 :sustain 0.8 :release 1.5}]]
+ :fx [[:chorus {:rate 0.2 :depth 0.5}]
+      [:delay {:time 0.45 :feedback 0.4 :mix 0.25}]
+      [:limiter {:gain 0.7}]]
+ :mod [[:lfo {:to [:granular :grain] :rate 0.15 :amount 0.2}]]}
