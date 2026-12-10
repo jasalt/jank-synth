@@ -55,6 +55,22 @@
   (midi/unmap! :svf :res)
   (check "unmapped" (nil? (midi/cc-of :svf :res)))
   (check "cutoff mapping kept" (= 74 (midi/cc-of :svf :cutoff)))
+  ;; Mappings save to a file and load back; malformed files are rejected.
+  (midi/learn! :svf :res 21 3)
+  (let [before (:cc @midi/config)
+        path "target/test-midi.edn"]
+    (midi/save-mappings! path)
+    (check "saved form" (= "[[21 3 :svf :res] [74 nil :svf :cutoff]]\n" (slurp path)))
+    (swap! midi/config assoc :cc {})
+    (check "loaded 2" (= 2 (midi/load-mappings! path)))
+    (check "mappings round trip" (= before (:cc @midi/config)))
+    (spit path "[[300 nil :svf :res]]")
+    (check "bad file rejected" (try (midi/load-mappings! path) false
+                                    (catch cpp/jank.runtime.object_ref _ true)))
+    (check "kept after a bad load" (= before (:cc @midi/config)))
+    (check "missing file -> none" (= 0 (midi/load-mappings! "target/no-such-midi.edn")))
+    (swap! midi/config assoc :cc before))
+  (midi/unmap! :svf :res)
   ;; Unmapped CC 123: all notes off.
   (midi/inject! :cc 0 123 0)
   (midi/pump!)

@@ -80,6 +80,35 @@
   [f]
   (swap! config update :handlers conj f))
 
+(def mappings-file "midi.edn")
+
+(defn save-mappings!
+  "Write the CC mappings to path (default midi.edn) as
+   [[cc channel-or-nil node-id param] ...]. Returns the path."
+  ([] (save-mappings! mappings-file))
+  ([path]
+   (spit path (str (pr-str (vec (sort-by first (for [[[ch c] [id k]] (:cc @config)] [c ch id k])))) "\n"))
+   path))
+
+(defn load-mappings!
+  "Replace the CC mappings with those in path (default midi.edn). A missing
+   file leaves them empty; a malformed one throws ex-info. Returns the count."
+  ([] (load-mappings! mappings-file))
+  ([path]
+   (let [s (try (slurp path) (catch cpp/std.exception _ nil))
+         v (when s
+             (try (read-string s)
+                  (catch cpp/jank.runtime.object_ref _ ::bad)
+                  (catch cpp/jank.error_ref _ ::bad)))
+         ok? (fn [x] (and (vector? x) (= 4 (count x))
+                          (let [[c ch id k] x]
+                            (and (integer? c) (<= 0 c 127) (or (nil? ch) (integer? ch))
+                                 (keyword? id) (keyword? k)))))]
+     (when (and s (not (and (vector? v) (every? ok? v))))
+       (throw (ex-info (str "MIDI: " path " should be [[cc channel node param] ...]") {:path path})))
+     (swap! config assoc :cc (into {} (for [[c ch id k] v] [[ch c] [id k]])))
+     (count v))))
+
 (defn- spec-of [id k]
   (let [node (first (filter #(= id (:id %)) (get-in @synth/state [:layout :nodes])))]
     (when node (get-in (nodes/node (:type node)) [:params k]))))
