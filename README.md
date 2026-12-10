@@ -15,9 +15,10 @@ for jank.
 
 **Status: prototype (milestones M0–M2 and part of M3 of
 [PLAN.md](PLAN.md)).** Patches are jank data compiled to C++ at runtime. A
-patch editor, polyphony, 20 DaisySP node types, a step sequencer, presets,
+patch editor, polyphony, 22 DaisySP node types, LFO/envelope modulation,
+MIDI input, a step sequencer, presets,
 undo and a computer-keyboard piano work and are tested headless. Tested on
-Fedora 44 with PipeWire. Graphs (not just chains), MIDI input and plugin
+Fedora 44 with PipeWire. Parallel paths, a granular player and plugin
 export are next. See [TODO.md](TODO.md).
 
 ## Requirements
@@ -130,6 +131,7 @@ A patch is a map:
 | `:voice` | Source nodes, summed. Per voice |
 | `:chain` | Process nodes in order. Per voice |
 | `:fx` | Process nodes in order, run once on the sum of all voices (delay, overdrive). Nodes that follow the note (`:adsr`) can't go here |
+| `:mod` | Modulators, each sweeping one live param of another node (see below) |
 
 A node is `[type params]`. Unset params take the catalogue default; `:id`
 names a node (default: its type, then `:osc-2`, …). A limiter always runs
@@ -168,8 +170,29 @@ Processors (`:chain` or `:fx`):
 | `:tremolo` | `:shape` sine/triangle/square, `:rate`, `:depth` |
 | `:limiter` | `:gain`; must be last, runs on the sum |
 
+Modulators (`:mod`):
+
+| Node | Params |
+|---|---|
+| `:lfo` | `:to [node param]`, `:shape` sine/triangle/saw/square, `:rate`, `:amount` |
+| `:env` | `:to [node param]`, `:attack`, `:decay`, `:sustain`, `:release`, `:amount`; follows the note gate |
+
+```clojure
+:mod [[:lfo {:to [:ladder :cutoff] :rate 3 :amount 0.35}]
+      [:env {:to [:ladder :cutoff] :decay 0.25 :sustain 0 :amount 0.3}]]
+```
+
+`:amount` (−1 to 1) is the fraction of the target's range swept, on the
+same log or linear scale as its slider, so 0.3 on a cutoff is the same
+sweep at 200 Hz as at 2 kHz. The slider still sets the centre; modulators
+on one param add up. A modulator runs where its target does: per voice
+(each voice has its own LFO phase and envelope) or once on the sum for
+`:fx` targets, so `:env` can't drive an `:fx` param. Modulated values
+update every 32 samples (0.7 ms). The editor's **Add** puts modulators
+in a Modulation section with buttons to pick the target.
+
 Presets in `patches/`: `init`, `acid`, `supersaw`, `wind`, `pluck`,
-`bells`, `drums`, `fold`.
+`bells`, `drums`, `fold`, `wobble`.
 
 Patches are checked before any C++ is generated. Errors are `ex-info` with
 the `:path` of the bad node, e.g. `[:chain 0]`, and the allowed range or
@@ -360,7 +383,7 @@ examples/jank_synth/  editor, spike, demo, soak, recompile_bench, dev_*
 native/jank_synth/    engine.hpp, patch.hpp, registry.cpp, midi.cpp
 src/jank_synth/       engine, nodes, compile, core, presets, seq, midi, ui
 patches/              EDN presets
-test/jank_synth/      engine, spike, compile, presets, editor, seq, midi tests
+test/jank_synth/      engine, spike, compile, presets, editor, edits, seq, midi tests
 docs/                 findings.md (measurements), gotchas.md (pitfalls)
 vendor/DaisySP        submodule
 scripts/env.sh        compiler flags; builds target/*.so

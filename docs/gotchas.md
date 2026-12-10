@@ -228,3 +228,15 @@ and builds die with "Disk quota exceeded". `build.sh` points `TMPDIR` at
 jank seems to infer the `case` result type from the `nil` branch. Avoid
 literal `nil` branches next to value-returning ones (use `(do nil)`-free
 designs: return the same kind of value from every branch, or use `cond`).
+
+### jank-qt.ui reads a vector of nodes as one node
+
+A view fn returning `[[:QWidget ...] [:QWidget ...]]` to splice two rows
+fails with "node must be [:Class props? & children]". Return a seq (`list`,
+`for`) instead; only seqs are spliced into the parent's children.
+
+### A local called `name` shadows `clojure.core/name`
+
+`compile/generate` takes the struct name as `name`; a later `(name k)`
+inside it called the string ("Invalid call to `persistent_string` with
+`1` args"). Use `clojure.core/name` there.

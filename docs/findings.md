@@ -223,3 +223,25 @@ per-block param snapshot, so the generated patch can't tell sequenced
 notes from played ones and needed no change. The track's note counter is
 offset by 10⁶ so it never equals a counter the keyboard wrote, which would
 hide a retrigger.
+
+## M3: modulation
+
+Modulators are ordinary catalogue entries with role `:mod` and a `:mod`
+template that sets `{out}` once per sub-block. When a patch has modulators
+the generated sample loop is split into 32-sample sub-blocks; at the top of
+each, modulators run, the modulated value of each target param is computed
+(`jsynth::mod_lin`/`mod_log` from the slider centre, the summed
+`amount × out`, and the param's range), and the target's per-block setter is
+re-run with it. Ticks that read a param directly (`{level}`) are pointed at
+the modulated local instead. Patches without `:mod` generate exactly the
+code they did before.
+
+Modulating on the same scale as the slider matters: a linear ±30 % sweep
+of a 20 Hz–16 kHz cutoff is ±4.8 kHz, which is all or nothing around
+a 300 Hz centre; in log space it's about ±2 octaves wherever the centre is.
+
+The editor's edit functions had to learn about ids. Default ids are
+positional (`:osc`, `:osc-2`), so removing the first oscillator renamed the
+second under a modulator pointing at it. With modulators present, edits now
+pin numbered ids explicitly before changing the patch, and removing a node
+removes the modulators aimed at it.

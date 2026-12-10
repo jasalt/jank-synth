@@ -73,7 +73,11 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
       steal oldest), `note-off!` per note
 - [x] `:fx` section run once on the voice sum; limiter on the sum
 - [x] editor: voices spin box, section headings, chain ⇄ fx button
-- [ ] graphs (mixers, parallel paths, modulation routing)
+- [x] modulation routing: `:mod` section, `:lfo` and `:env` sweeping any
+      live param by a fraction of its range, per voice or on the fx sum,
+      32-sample sub-blocks; editor section with target buttons
+- [ ] graphs: parallel paths / mixers (e.g. two filters in parallel)
+- [ ] modulation sources: velocity, note pitch (key tracking), MIDI mod wheel
 - [x] more DaisySP blocks: fm, string, modal, kick, snare, hihat; chorus,
       flanger, phaser, tremolo, wavefolder, bitcrusher
 - [ ] resonator / Karplus-Strong as processors (excited by the chain input)
