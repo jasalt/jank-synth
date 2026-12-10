@@ -21,7 +21,8 @@
             [jank-synth.nodes :as nodes]
             [jank-synth.presets :as presets]
             [jank-synth.seq :as seq]
-            [jank-synth.midi :as midi])
+            [jank-synth.midi :as midi]
+            [jank-synth.samples :as samples])
   (:include "jank_qt/native.hpp" "cmath" "QScrollArea"))
 
 ;; :error last error, :octave keyboard octave, :held {key note} held,
@@ -187,11 +188,13 @@
                                         (when (not= pos (->slider spec (synth/get-param id k)))
                                           (report! #(synth/set! id k (<-slider spec pos)))))}}]
        [:QWidget {:layout [:hbox {:margins 0 :spacing 2}] :stretch 1}
-        (for [opt (sort (keys (:values spec)))]
+        (for [opt (if (= :text (:kind spec))
+                    (sort (distinct (conj (samples/names) v)))
+                    (sort (keys (:values spec))))]
           [:QPushButton {:key (name opt) :text (name opt) :checkable true :checked (= opt v)
                          :object-name (wname :param id k opt)
                          :on {:clicked (fn [] (report! #(synth/set! id k opt)))}}])])
-     [:QLabel {:text (if (keyword? v) "" (str (fmt v) (when (:unit spec) (str " " (:unit spec)))))
+     [:QLabel {:text (if (or (keyword? v) (string? v)) "" (str (fmt v) (when (:unit spec) (str " " (:unit spec)))))
                :minimum-size {:width 70 :height 0}}]]))
 
 (defn- mod-target-rows
@@ -460,6 +463,7 @@
     (reset! windows {:win win :mount mount :seq-mount seq-mount
                      :error-label error-label :presets preset-box})
     (sync-seq!)
+    (samples/load-dir!)
     ;; MIDI is optional: no sequencer device (containers) -> say so.
     (swap! view-state assoc :midi
            (try (let [n (midi/open!)] (str "MIDI: " n " source" (when (not= 1 n) "s")))
