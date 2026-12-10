@@ -1,6 +1,7 @@
 (ns jank-synth.midi-test
   "MIDI: injected events play and release voices, velocity scales, CC
-   learn maps onto a param's range, channel filter, opening ALSA either
+   learn maps onto a param's range, pitch bend and mod wheel reach their
+   slots, channel filter, opening ALSA either
    works or fails with a clear error (no sequencer in CI sandboxes)."
   (:require [jank-synth.core :as synth]
             [jank-synth.compile :as c]
@@ -57,6 +58,15 @@
     (midi/inject! :pitch-bend 0 -8192 0)
     (midi/pump!)
     (check "handler got pitch bend" (= [{:kind :pitch-bend :channel 0 :a -8192 :b 0}] @seen)))
+  ;; Pitch bend and mod wheel land in the controller slots.
+  (check "full bend down = -2 semitones" (near? (e/param (:bend c/ctl-slots)) -2.0 1e-6))
+  (midi/inject! :pitch-bend 0 4096 0)
+  (midi/inject! :cc 0 1 127)
+  (midi/pump!)
+  (check "half bend up = +1" (near? (e/param (:bend c/ctl-slots)) 1.0 1e-6))
+  (check "mod wheel 127 = 1" (near? (e/param (:wheel c/ctl-slots)) 1.0 1e-6))
+  (midi/inject! :pitch-bend 0 0 0)
+  (midi/pump!)
   ;; Queue overflow is counted, not fatal.
   (dotimes [_ 1100] (midi/inject! :cc 0 1 0))
   (check "overflow counted" (= 76 (midi/dropped)))

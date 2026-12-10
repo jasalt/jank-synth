@@ -9,9 +9,11 @@
      (midi/sources)        ; [\"20:0 Keystation:Keystation MIDI 1\" ...]
      (midi/learn! :svf :cutoff 74)  ; CC 74 drives the filter cutoff
 
-   Note on/off play notes (velocity / 127). Pitch bend and other CCs are
-   available to handlers via `on-event!`. CC mappings scale 0..127 onto the
-   param's range, log-scaled where the slider is."
+   Note on/off play notes (velocity / 127). Pitch bend bends every voice
+   (:bend-range semitones, default 2); CC 1 (mod wheel) drives :wheel
+   modulators unless learned to a param. Other CCs are available to
+   handlers via `on-event!`. CC mappings scale 0..127 onto the param's
+   range, log-scaled where the slider is."
   (:require [clojure.string :as str]
             [jank-synth.core :as synth]
             [jank-synth.nodes :as nodes])
@@ -21,7 +23,7 @@
 
 ;; {:cc {[channel-or-nil cc] [node-id param]} :handlers [f ...] :channel nil}
 ;; :channel nil = omni.
-(defonce config (atom {:cc {} :handlers [] :channel nil}))
+(defonce config (atom {:cc {} :handlers [] :channel nil :bend-range 2.0}))
 
 (defn open!
   "Create the ALSA client and connect every readable port. Returns the
@@ -74,8 +76,14 @@
               (when-let [spec (spec-of id k)]
                 (when (= :live (:kind spec))
                   (synth/set! id k (nodes/<-unit spec (/ b 127.0)))))
-              ;; CC 123: all notes off.
-              (when (= a 123) (synth/note-off!)))
+              (case (int a)
+                ;; Mod wheel drives :wheel modulators.
+                1 (synth/wheel! (/ b 127.0))
+                ;; All notes off.
+                123 (synth/note-off!)
+                nil))
+        ;; ALSA gives the bend as -8192..8191; ±2 semitones at the ends.
+        :pitch-bend (synth/bend! (* (:bend-range @config) (/ a 8192.0)))
         nil))
     ev))
 
