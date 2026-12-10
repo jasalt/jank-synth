@@ -293,7 +293,23 @@ notes and automation through the plugin (with a small host,
 `native/clap/clap_render.cpp`) and the live engine: they match to 1e-5. If
 [clap-validator](https://github.com/free-audio/clap-validator) is on `PATH`
 (or `CLAP_VALIDATOR` is set) the test runs it too; all its applicable tests
-pass. VST3/AU via clap-wrapper isn't done.
+pass.
+
+**VST3.** With checkouts of
+[clap-wrapper](https://github.com/free-audio/clap-wrapper) and the
+[VST3 SDK](https://github.com/steinbergmedia/vst3sdk) (tag
+`v3.8.0_build_66`; MIT since 3.8; newer SDKs don't compile with
+clap-wrapper yet), the export also builds a self-contained `.vst3`:
+
+```sh
+git clone https://github.com/free-audio/clap-wrapper ~/src/clap-wrapper
+git clone --recurse-submodules --branch v3.8.0_build_66 https://github.com/steinbergmedia/vst3sdk ~/src/vst3sdk
+devenv shell -- env CLAP_WRAPPER_ROOT=~/src/clap-wrapper VST3_SDK_ROOT=~/src/vst3sdk ./run export-clap pluck
+cp -r target/export/pluck/build/Release/pluck.vst3 ~/.vst3/
+```
+
+Steinberg's validator passes all 47 of its tests on exported VST3s. This
+isn't automated: the SDK is 250 MB. AU (macOS) isn't tried.
 
 ## The M0 spike
 

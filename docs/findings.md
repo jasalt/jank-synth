@@ -321,3 +321,24 @@ generate exactly the code they did before. The test checks that a mix of
 two paths equals the sum of each path rendered alone (to 1e-6) and that
 `:mix {:of [:in]}` equals the dry voice; the export test checks the same
 patch through a built plugin.
+
+### VST3 through clap-wrapper
+
+clap-wrapper's VST3 target compiles the wrapper into the plugin itself
+(the plugin's `clap_entry` is linked in, so no `.clap` has to sit beside
+the `.vst3`). Getting it to build took three tries:
+
+- **VST3 SDK version.** clap-wrapper (v0.9.1 and main) doesn't compile
+  against SDK 3.8.1 ("member 'iid' found in multiple base classes"); it
+  pins `v3.8.0_build_66`, which works.
+- **`-Werror`.** clap-wrapper turns warnings into errors on Linux. With
+  gcc, the Nix wrapper's `-Wformat-security` hardening flag then fails
+  against the SDK's `-Wno-format`. With clang, `-Wpragma-pack` fails in
+  SDK headers. The exported CMakeLists adds `-Wno-error` to
+  clap-wrapper's options target and builds with clang.
+- **The SDK's hosting examples** need gtk3 (editorhost), so building
+  Steinberg's `validator` meant moving editorhost/audiohost aside.
+
+The validator passes all 47 tests on the exported grains, split and
+pluck plugins. The wrapper exposes ~2100 extra "MIDI/controller" params
+(VST3 has no MIDI CC events) next to the patch's own.

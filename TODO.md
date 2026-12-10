@@ -103,7 +103,10 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 - [x] test: plugin and live engine render the same notes/automation to 1e-5
       (acid, poly with stealing + mod + fx, struck string, granular)
 - [x] clap-validator passes (run by the test when installed)
-- [ ] clap-wrapper for VST3/AU
+- [x] VST3 via clap-wrapper (optional, self-contained; Steinberg validator
+      passes 47/47, checked by hand)
+- [ ] AU (macOS) via clap-wrapper; VST3 MIDI CC params (2000+ "MIDI/controller"
+      params the wrapper adds: hosts show them; consider hiding)
 - [ ] export the step sequencer pattern (host transport sync)
 - [ ] plugin GUI (none now; hosts show generic param sliders)
 - [ ] try in a real host (Bitwig/Reaper): needs the user
