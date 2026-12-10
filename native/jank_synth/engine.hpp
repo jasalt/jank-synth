@@ -18,6 +18,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -377,6 +378,64 @@ namespace jsynth
   inline double scope_at(int i)
   {
     return i >= 0 && i < int(scope_snap.size()) ? scope_snap[i] : 0.0;
+  }
+
+  // Spectrum of the latest fft_size output samples (Hann window, radix-2
+  // FFT), as `bands` log-spaced bands from 20 Hz to 20 kHz in dB (peak bin
+  // per band; a full-scale sine reads about 0 dB). Control thread only.
+  constexpr int fft_size = 2048;
+  inline std::vector<float> spectrum_db;
+  inline int spectrum(int bands)
+  {
+    int const n = fft_size;
+    std::vector<std::complex<float>> x(n);
+    unsigned const h = eng.scope_head.load(std::memory_order_acquire);
+    for(int i = 0; i < n; ++i)
+    {
+      float const w = 0.5f - 0.5f * std::cos(2.0f * float(M_PI) * i / (n - 1));
+      x[i] = eng.scope[(h - n + i) & (scope_size - 1)] * w;
+    }
+    for(int i = 1, j = 0; i < n; ++i)
+    {
+      int bit = n >> 1;
+      for(; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if(i < j) std::swap(x[i], x[j]);
+    }
+    for(int len = 2; len <= n; len <<= 1)
+    {
+      std::complex<float> const wl = std::polar(1.0f, -2.0f * float(M_PI) / len);
+      for(int i = 0; i < n; i += len)
+      {
+        std::complex<float> w{ 1.0f, 0.0f };
+        for(int k = 0; k < len / 2; ++k)
+        {
+          auto const u = x[i + k], v = x[i + k + len / 2] * w;
+          x[i + k] = u + v;
+          x[i + k + len / 2] = u - v;
+          w *= wl;
+        }
+      }
+    }
+    float const sr = eng.sr > 0 ? eng.sr : 48000.0f;
+    bands = std::clamp(bands, 1, 1024);
+    spectrum_db.assign(bands, -120.0f);
+    for(int b = 0; b < bands; ++b)
+    {
+      float const f0 = 20.0f * std::pow(1000.0f, float(b) / bands);
+      float const f1 = 20.0f * std::pow(1000.0f, float(b + 1) / bands);
+      int k0 = int(f0 * n / sr), k1 = std::max(k0 + 1, int(std::ceil(f1 * n / sr)));
+      k1 = std::min(k1, n / 2);
+      float m = 0.0f;
+      for(int k = k0; k < k1; ++k) m = std::max(m, std::abs(x[k]));
+      // Hann's coherent gain is 0.5: a sine of amplitude a peaks at a*n/4.
+      spectrum_db[b] = 20.0f * std::log10(std::max(m * 4.0f / n, 1e-6f));
+    }
+    return bands;
+  }
+  inline double spectrum_at(int i)
+  {
+    return i >= 0 && i < int(spectrum_db.size()) ? spectrum_db[i] : -120.0;
   }
 
   // ---- drivers --------------------------------------------------------------

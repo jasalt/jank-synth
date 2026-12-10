@@ -128,6 +128,18 @@
 
 (defn reset-stats! [] (cpp/jsynth.reset_stats) nil)
 
+(defn spectrum
+  "Spectrum of the latest 2048 output samples: `bands` log-spaced bands
+   from 20 Hz to 20 kHz, in dB (a full-scale sine peaks near 0)."
+  [bands]
+  (let [k (cpp/jsynth.spectrum (->int bands))]
+    (mapv #(cpp/jsynth.spectrum_at (->int %)) (range k))))
+
+(defn band-hz
+  "Lower edge of band b of n (see spectrum)."
+  [b n]
+  (* 20.0 (cpp/std.pow 1000.0 (cpp/cast cpp/double (/ (double b) n)))))
+
 (defn scope
   "The latest n output samples as a vector of doubles."
   [n]

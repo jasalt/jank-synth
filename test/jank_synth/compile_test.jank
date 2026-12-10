@@ -193,6 +193,18 @@
           lag (+ 50 (first (keep-indexed (fn [i c] (when (>= c (* 0.9 best)) i)) cs)))]
       (check (str label " rings after the burst, peak " peak) (and finite? (> peak 0.005) (< peak 10)))
       (check (str label " rings at the note, period " lag) (<= 214 lag 222))))
+  ;; Spectrum: a 0.5 sine at A5 (880 Hz) peaks in the band holding 880 Hz at
+  ;; about -6 dB; far bands are much lower.
+  (synth/note-on! 81 1.0)
+  (render {:voice [:osc {:shape :sine :level 0.5}]} 4800)
+  (let [n 64
+        sp (e/spectrum n)
+        top (apply max-key sp (range n))
+        lo (e/band-hz top n)
+        hi (e/band-hz (inc top) n)]
+    (check (str "spectrum peak band " (int lo) "-" (int hi) " Hz holds 880") (<= (* 0.9 lo) 880 (* 1.1 hi)))
+    (check (str "spectrum peak " (nth sp top) " dB") (< -8 (nth sp top) -4))
+    (check (str "spectrum at 8 kHz " (nth sp 47) " dB") (< (nth sp 47) -40)))
   ;; Pitch bend moves every voice; the mod wheel drives :wheel modulators.
   (synth/note-on! 57 1.0)
   (synth/bend! 12)
