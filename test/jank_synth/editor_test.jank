@@ -10,9 +10,10 @@
             [jank-synth.presets :as presets]
             [jank-synth.seq :as seq]
             [jank-synth.ui :as ui])
-  (:include "jank_synth/patch.hpp" "jank_qt/native.hpp" "QPixmap" "QAbstractButton" "QKeyEvent" "QApplication" "cstdlib"))
+  (:include "jank_synth/patch.hpp" "jank_qt/native.hpp" "QPixmap" "QAbstractButton" "QKeyEvent" "QApplication" "cstdlib" "thread" "chrono"))
 
 (cpp/raw "namespace jsynth_editor_test {
+inline void wait_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 inline void click(long long id) {
   if(auto *b = qobject_cast<QAbstractButton *>(jqt::object(id))) b->click();
 }
@@ -164,6 +165,15 @@ inline bool save(long long id, char const *path) {
                (check "ladder panel" (find "node-ladder"))
                (check "error cleared" (not (qt/get (find "error") :visible))))
           ;; C++ view.
+          ;; Spectrum view: filled by the tick, drawable.
+          #(do (synth/note-on! 69 1.0)
+               (check "spectrum shown" (qt/get (find "spectrum") :visible)))
+          #(do (check "spectrum filled" (= ui/spectrum-bands (count (:spectrum @ui/view-state))))
+               (check "spectrum draws" (= :background (ffirst (ui/draw-spectrum 0 300 150))))
+               (synth/note-off!)
+               (qt/set! (find "show-spectrum") :checked false))
+          #(do (check "spectrum hidden" (not (qt/get (find "spectrum") :visible)))
+               (qt/set! (find "show-spectrum") :checked true))
           #(qt/set! (find "show-source") :checked true)
           #(check "source shown" (re-find #"LadderFilter" (str (qt/get (find "source") :plain-text))))
           ;; Modulation: add an LFO (aims at the ladder cutoff), retarget it.
@@ -227,7 +237,11 @@ inline bool save(long long id, char const *path) {
           #(do (check "wobble loaded with mods" (= 3 (count (:mod (synth/patch)))))
                (check "mod panels" (every? find ["node-lfo" "node-env" "node-pwm"]))
                (qt/set! (find "show-source") :checked false))
+          ;; A held note so the scope and spectrum show something.
+          #(synth/note-on! 45 1.0)
+          #(do (cpp/jsynth_editor_test.wait_ms 300) (ui/refresh-views!))
           #(check "screenshot" (cpp/jsynth_editor_test.save (cpp/cast cpp/long @win) "target/editor.png"))
+          #(synth/note-off!)
           #(check "no xruns" (zero? (:xruns (e/stats)))))))
       {:on-error :quit})
   (synth/stop!)

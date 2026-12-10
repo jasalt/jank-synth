@@ -452,6 +452,27 @@
                                   (- mid (* mid 0.9 (max -1.0 (min 1.0 s))))])
                        samples))]]))
 
+(def spectrum-bands 96)
+(def spectrum-floor -90.0)
+
+(defn draw-spectrum
+  "Log-frequency spectrum, 20 Hz-20 kHz, 0 to -90 dB, with lines at 100 Hz,
+   1 kHz and 10 kHz."
+  [_id w h]
+  (let [db (:spectrum @view-state)
+        n (count db)
+        x-of (fn [hz] (* w (/ (cpp/std.log10 (cpp/cast cpp/double (/ hz 20.0))) 3.0)))
+        y-of (fn [d] (* h (/ (- (max spectrum-floor (min 0.0 d))) (- spectrum-floor))))]
+    (vec (concat
+      [[:background "#101418"]]
+      (for [hz [100.0 1000.0 10000.0]]
+        [:polyline "#2a3440" 1 [[(x-of hz) 0] [(x-of hz) h]]])
+      (for [d [-30.0 -60.0]]
+        [:polyline "#2a3440" 1 [[0 (y-of d)] [w (y-of d)]]])
+      [[:polyline "#e0b05e" 1.5
+        (if (< n 2) []
+            (map-indexed (fn [i d] [(* w (/ (+ i 0.5) n)) (y-of d)]) db))]]))))
+
 (defn- trigger-index [s]
   (let [half (quot (count s) 2)]
     (or (first (filter #(and (<= (nth s %) 0.0) (> (nth s (inc %)) 0.0)) (range half))) 0)))
@@ -506,18 +527,27 @@
            c QWidget w]
     (cpp/.setWidget a c)))
 
+(defn refresh-views!
+  "Read the scope and spectrum from the engine and repaint them."
+  ([] (let [{:keys [scope spectrum]} @windows] (refresh-views! scope spectrum)))
+  ([scope spectrum]
+   (let [raw (e/scope 1024)
+         i (trigger-index raw)]
+     (swap! view-state assoc :scope (subvec raw i (+ i 512))))
+   (paint/update! scope)
+   (when (qt/get spectrum :visible)
+     (swap! view-state assoc :spectrum (e/spectrum spectrum-bands))
+     (paint/update! spectrum))))
+
 (defn tick!
   "Every ~33 ms: scope, stats, error, undo buttons, C++ view."
-  [{:keys [scope status error undo redo source]}]
+  [{:keys [scope spectrum status error undo redo source]}]
   ;; Not report!: that clears the error line on every successful tick.
   (when (midi/open?)
     (try (midi/pump!)
          (catch cpp/jank.runtime.object_ref ex
            (swap! view-state assoc :error (str "MIDI: " (or (ex-message ex) (pr-str ex)))))))
-  (let [raw (e/scope 1024)
-        i (trigger-index raw)]
-    (swap! view-state assoc :scope (subvec raw i (+ i 512))))
-  (paint/update! scope)
+  (refresh-views! scope spectrum)
   (let [{:keys [driver xruns swaps max-block-us]} (e/stats)
         {:keys [octave error]} @view-state]
     (qt/set! status :text (str "keys A–K play C" octave ", Z/X octave · " (name driver)
@@ -552,7 +582,10 @@
         types (qt/make :QComboBox {:object-name "add-type"} bar)
         add (qt/make :QPushButton {:text "Add" :object-name "add"} bar)
         show-src (qt/make :QCheckBox {:text "C++" :object-name "show-source"} bar)
-        scope (paint/make #'draw-scope {:object-name "scope" :minimum-size {:width 600 :height 150}} win)
+        show-spec (qt/make :QCheckBox {:text "Spectrum" :object-name "show-spectrum" :checked true} bar)
+        views (qt/make :QWidget {:layout :hbox} win)
+        scope (paint/make #'draw-scope {:object-name "scope" :minimum-size {:width 290 :height 150}} views)
+        spectrum (paint/make #'draw-spectrum {:object-name "spectrum" :minimum-size {:width 290 :height 150}} views)
         seq-mount (ui/mount! win #'seq-view {:watch [grid synth/state]})
         area (qt/make :QScrollArea {:object-name "nodes" :widget-resizable true} win)
         source (qt/make :QPlainTextEdit {:object-name "source" :read-only true :visible false
@@ -566,7 +599,7 @@
     (set-scroll-widget! area (ui/root mount))
     (refresh-presets! preset-box nil)
     (fill-types! types)
-    (reset! windows {:win win :mount mount :seq-mount seq-mount
+    (reset! windows {:win win :mount mount :seq-mount seq-mount :scope scope :spectrum spectrum
                      :error-label error-label :presets preset-box})
     (sync-seq!)
     (samples/load-dir!)
@@ -598,12 +631,13 @@
     (qt/on! redo :clicked (fn [] (report! synth/redo!)))
     (qt/on! add :clicked (fn [] (edit! #(add-node % (keyword (qt/get types :current-text))))))
     (qt/on! show-src :toggled (fn [on] (qt/set! source :visible on)))
+    (qt/on! show-spec :toggled (fn [on] (qt/set! spectrum :visible on)))
     ;; Keys anywhere in the window play notes. Text fields accept letter keys
     ;; so those never propagate here; sliders and buttons ignore them, so they do.
     (doseq [ev [:key-press :key-release]]
       (qt/on-event! win ev #(key-event! %)))
     (qt/on! timer :timeout
-            #(tick! {:scope scope :status status :undo undo :redo redo :source source}))
+            #(tick! {:scope scope :spectrum spectrum :status status :undo undo :redo redo :source source}))
     (n/with [t QTimer timer] (cpp/.start t))
     (qt/show! win)
     win))
