@@ -354,7 +354,63 @@
     (check "old patch kept after compile error" (= before (:name @synth/state)))
     (check "still renders" (> (:peak (e/render! 4800)) 0.1))))
 
+(defn- sum-sq-diff [a b]
+  (reduce + (map (fn [x y] (* (- x y) (- x y))) a b)))
+
+(defn- graph-tests []
+  ;; Validation.
+  (rejects ":from unknown" {:voice [:osc] :chain [[:svf {:from :nope}]]}
+           (fn [m d] (and (= :nope (:ref d)) (= [:chain 0] (:path d)))))
+  (rejects ":from a later node" {:voice [:osc] :chain [[:svf {:from :ladder}] [:ladder]]}
+           (fn [m d] (= :ladder (:ref d))))
+  (rejects ":from another section" {:voice [:osc] :chain [[:svf]] :fx [[:delay {:from :svf}]]}
+           (fn [m d] (= :svf (:ref d))))
+  (rejects ":from on a source" {:voice [[:osc {:from :in}]]} (fn [m d] (str/includes? m ":from")))
+  (rejects ":from on a mix" {:voice [:osc] :chain [[:svf] [:mix {:of [:svf] :from :in}]]}
+           (fn [m d] (str/includes? m ":from")))
+  (rejects ":from not a keyword" {:voice [:osc] :chain [[:svf {:from 1}]]} (fn [m d] (str/includes? m ":from")))
+  (rejects ":mix without :of" {:voice [:osc] :chain [[:mix]]} (fn [m d] (str/includes? m ":of")))
+  (rejects ":mix :of too long" {:voice [:osc] :chain [[:svf] [:mix {:of [:in :in :in :in :svf]}]]}
+           (fn [m d] (str/includes? m ":of")))
+  (rejects ":mix of unknown" {:voice [:osc] :chain [[:mix {:of [:svf]}]]} (fn [m d] (= :svf (:ref d))))
+  (rejects ":of on a non-mix" {:voice [:osc] :chain [[:svf {:of [:in]}]]} (fn [m d] (str/includes? m ":of")))
+  (rejects ":in as an id" {:voice [:osc] :chain [[:svf {:id :in}]]} (fn [m d] (str/includes? m ":in")))
+  ;; A plain chain generates the same code as before (no path locals).
+  (check "plain chain has no path locals"
+         (not (re-find #"in_|o_n_" (synth/source {:voice [:osc] :chain [[:svf] [:adsr]]}))))
+  ;; Numbers: two filters in parallel, mixed, equal the sum of each path
+  ;; rendered alone with the same levels. Drone (no adsr): free oscillator,
+  ;; so render each from a fresh patch instance via a different structure.
+  (let [osc [:osc {:shape :saw :level 0.5}]
+        lo [:svf {:id :lo :mode :low :cutoff 300}]
+        hi [:svf {:id :hi :mode :high :cutoff 3000 :from :in}]
+        n 4800
+        go (fn [p] (synth/note-off!) (synth/note-on! 57 1.0)
+             (synth/load-patch! p) (e/set-fade-ms! 0) (synth/reload!) (e/render! 64)
+             (e/render! n) (vec (e/offline-samples 0 n)))
+        both (go {:voice osc :chain [lo hi [:mix {:of [:lo :hi] :a 0.7 :b 0.4}]]})
+        only-lo (go {:voice osc :chain [lo hi [:mix {:of [:lo :hi] :a 0.7 :b 0.0}]]})
+        only-hi (go {:voice osc :chain [lo hi [:mix {:of [:lo :hi] :a 0.0 :b 0.4}]]})
+        dry (go {:voice osc :chain [lo hi [:mix {:of [:in] :a 1.0}]]})
+        plain (go {:voice osc})
+        rms #(cpp/std.sqrt (cpp/cast cpp/double (/ (reduce + (map * % %)) (count %))))]
+    (e/set-fade-ms! 10)
+    (check (str "parallel paths audible: " (rms only-lo) " " (rms only-hi))
+           (and (> (rms only-lo) 0.05) (> (rms only-hi) 0.01)))
+    (check "lo and hi differ" (> (sum-sq-diff only-lo only-hi) 1.0))
+    (check (str "mix = sum of paths, err " (sum-sq-diff both (map + only-lo only-hi)))
+           (< (sum-sq-diff both (map + only-lo only-hi)) 1e-6))
+    (check (str ":in is the dry voice, err " (sum-sq-diff dry plain)) (< (sum-sq-diff dry plain) 1e-8)))
+  ;; :from in :fx reads the voice sum; delay in parallel with a dry tap.
+  (let [p {:voice [:osc {:shape :sine :level 0.4}]
+           :chain [[:adsr {:attack 0.001}]]
+           :fx [[:delay {:time 0.05 :feedback 0 :mix 1}] [:mix {:of [:in :delay] :a 1 :b 1}]]}]
+    (synth/note-on! 57 1.0)
+    (let [r (render p 4800)]
+      (check (str "fx parallel finite and audible " r) (and (:finite? r) (> (:peak r) 0.3))))))
+
 (defn -main [& _]
+  (graph-tests)
   (validation-tests)
   (mod-validation-tests)
   (layout-tests)
