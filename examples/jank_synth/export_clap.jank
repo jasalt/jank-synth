@@ -1,0 +1,26 @@
+(ns jank-synth.export-clap
+  "Export a preset as a CLAP plugin and build it:
+
+     ./run export-clap acid            # -> target/export/acid/build/acid.clap
+     ./run export-clap acid 'Acid Bass' # plugin name
+
+   Copy the .clap into ~/.clap to use it in a host (Bitwig, Reaper, ...).
+   WAVs in samples/ are loaded first, so sample-based presets embed them."
+  (:require [jank-synth.engine :as e]
+            [jank-synth.export :as export]
+            [jank-synth.presets :as presets]
+            [jank-synth.samples :as samples]))
+
+(defn -main [& args]
+  (let [[preset nm] args]
+    (if-not preset
+      (println "usage: export-clap <preset> [plugin name]; presets:"
+               (clojure.string/join " " (presets/list-presets)))
+      (let [_ (e/set-sample-rate! 48000)
+            _ (samples/load-dir!)
+            x (export/clap! (presets/load-preset preset) (str "target/export/" preset)
+                            {:name (or nm preset)})]
+        (println "wrote" (:dir x) "with" (count (:params x)) "params"
+                 (if (seq (:samples x)) (str "and samples " (:samples x)) ""))
+        (println "building (DaisySP from source, about a minute)...")
+        (println "built" (export/build! x))))))
