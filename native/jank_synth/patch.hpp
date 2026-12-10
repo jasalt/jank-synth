@@ -11,6 +11,10 @@ namespace jsynth
   constexpr int max_params = 512;
   constexpr int max_block = 256;     // internal processing chunk
   constexpr int scope_size = 1 << 14; // power of two
+  // Note state: params[note_stride * v + 0..3] = pitch, gate, velocity, note
+  // counter of voice v (see src/jank_synth/compile.jank).
+  constexpr int max_voices = 16;
+  constexpr int note_stride = 4;
 
   struct patch
   {
