@@ -1,0 +1,87 @@
+(ns jank-synth.seq-test
+  "Sequencer: pattern validation, sample-accurate step timing, gate length,
+   per-track voices, and stop releasing notes. Offline renders."
+  (:require [jank-synth.core :as synth]
+            [jank-synth.engine :as e]
+            [jank-synth.seq :as seq]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+
+(defn- error-of [f]
+  (try (f) nil
+       (catch cpp/jank.runtime.object_ref ex [(ex-message ex) (ex-data ex)])))
+
+(defn- onsets
+  "Sample indices where |x| first rises above thr after >= gap quiet samples."
+  [s thr gap]
+  (loop [i 0, quiet gap, acc []]
+    (if (>= i (count s))
+      acc
+      (let [loud (> (abs (nth s i)) thr)]
+        (recur (inc i)
+               (if loud 0 (inc quiet))
+               (if (and loud (>= quiet gap)) (conj acc i) acc))))))
+
+(defn- validation-tests []
+  (check "bad bpm" (error-of #(seq/normalise {:bpm 0})))
+  (check "bad steps" (error-of #(seq/normalise {:steps 65})))
+  (check "bad voice" (= 0 (:track (second (error-of #(seq/normalise {:tracks [{:voice 16 :notes [60]}]}))))))
+  (check "bad note" (error-of #(seq/normalise {:tracks [{:voice 0 :notes [200]}]})))
+  (check "shared voice" (= 1 (:voice (second (error-of #(seq/normalise {:tracks [{:voice 1 :notes [60]}
+                                                                              {:voice 1 :notes [62]}]}))))))
+  (check "string pattern"
+         (= [[48 1.0] nil [48 0.5] nil]
+            (:steps (first (:tracks (seq/normalise {:tracks [{:voice 0 :notes "X.x." :note 48 :vel 0.5}]})))))))
+
+(defn- timing-tests []
+  (e/set-sample-rate! 48000)
+  (e/set-gain! 1.0)
+  (synth/note-off!)
+  ;; Short percussive voice: onsets are easy to find.
+  (synth/load-patch! {:voices 2 :voice [:osc {:shape :square :level 0.5}]
+                      :chain [[:adsr {:attack 0.0005 :decay 0.001 :sustain 1 :release 0.001}]]})
+  (e/render! 960)
+  ;; 120 bpm, 4 per beat: a step is 6000 samples; gate 0.5 = 3000.
+  (seq/play! {:bpm 120 :steps 4 :gate 0.5 :tracks [{:voice 0 :notes [60 nil 60 60]}]})
+  (e/render! 24000)
+  (let [s (e/offline-samples 0 24000)
+        on (onsets s 0.05 500)]
+    (check (str "onsets at steps 0, 2, 3: " on)
+           (and (= 3 (count on))
+                (every? (fn [[got want]] (<= want got (+ want 64))) (map vector on [0 12000 18000]))))
+    ;; Gate: loud in the first half of step 0, silent in its second half.
+    (check "held for the gate" (> (apply min (for [i (range 500 2900 250)] (apply max (map abs (subvec s i (+ i 250)))))) 0.2))
+    (check "released after the gate" (< (apply max (map abs (subvec s 3200 5900))) 0.01))
+    (check "rest is silent" (< (apply max (map abs (subvec s 6000 11900))) 0.01)))
+  (check "loops: 4 more steps" (do (e/render! 24000)
+                                   (= 3 (count (onsets (e/offline-samples 0 24000) 0.05 500)))))
+  (check "current step in range" (<= 0 (seq/current-step) 3))
+  ;; Pitch comes from the pattern.
+  (seq/play! {:bpm 60 :steps 1 :per-beat 1 :gate 0.9 :tracks [{:voice 0 :notes [69]}]})
+  (e/render! 48000)
+  (e/render! 48000)
+  (let [s (e/offline-samples 0 24000)
+        ups (count (filter (fn [[a b]] (and (<= a 0.0) (> b 0.0))) (partition 2 1 s)))]
+    (check (str "A4 = 440 Hz: " ups " rising edges in 0.5 s") (<= 218 ups 222)))
+  ;; Two tracks on two voices sound together.
+  (seq/play! {:bpm 120 :steps 1 :gate 0.9 :tracks [{:voice 0 :notes [60]} {:voice 1 :notes [67]}]})
+  (e/render! 6000)
+  (let [two (:rms (e/render! 4800))]
+    (seq/play! {:bpm 120 :steps 1 :gate 0.9 :tracks [{:voice 0 :notes [60]}]})
+    (e/render! 6000)
+    (let [one (:rms (e/render! 4800))]
+      (check (str "two tracks louder than one: " one " " two) (> two (* 1.2 one)))))
+  ;; Stop releases.
+  (seq/stop!)
+  (e/render! 4800)
+  (check "stop releases" (< (:peak (e/render! 4800)) 0.01))
+  (check "not playing" (not (seq/playing?))))
+
+(defn -main [& _]
+  (validation-tests)
+  (timing-tests)
+  (if (empty? @failures)
+    (println "sequencer validation, timing, gate and voices passed")
+    (do (doseq [f @failures] (println "FAILED:" f))
+        (cpp/exit 1))))
