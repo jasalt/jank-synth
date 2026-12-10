@@ -15,6 +15,9 @@
                                    applied once per block (no recompile)
                           :static baked into the generated code
                                    (changing it recompiles)
+                          :text   a name (string matching [A-Za-z0-9_.-]+),
+                                   baked in as a C string literal; e.g. the
+                                   sample a granular player reads
                 :default  value used when the patch omits it
                 :min :max range for :live params (validated, inclusive)
                 :unit     display only
@@ -166,6 +169,21 @@
     :prelude "{m}.SetAccent({vel}); bool {m}_hit = {trig} || ({gate} && !{m}_gate); {m}_gate = {gate};"
     :tick "x = {m}.Process({m}_hit) * {level}; {m}_hit = false;"
     :state "bool {m}_gate{false};"}
+
+   :granular
+   {:doc "Granular player on a loaded sample (jank-synth.samples); pitch follows the note"
+    :role :source
+    :class "daisysp::GranularPlayer"
+    :state "jsynth::sample_ref {m}_buf;"
+    :init "{m}_buf = jsynth::sample_get({sample}); {m}.Init({m}_buf->data(), jsynth::sample_length({m}_buf), {sr});"
+    :params {:sample {:kind :text :default "tone"}
+             :speed {:kind :live :default 1 :min -4 :max 4}
+             :grain {:kind :live :default 80 :min 1 :max 500 :unit "ms"}
+             :transpose {:kind :live :default 0 :min -24 :max 24 :unit "st"}
+             :track {:kind :live :default 1 :min 0 :max 1}
+             :level {:kind :live :default 0.8 :min 0 :max 1}}
+    ;; Cents relative to C4: the sample plays at its own pitch on C4.
+    :tick "x = {m}.Process({speed}, ({track} * 12.0f * log2f({pitch} / 261.63f) + {transpose}) * 100.0f, {grain}) * {level};"}
 
    :svf
    {:doc "State-variable filter (2-pole)"

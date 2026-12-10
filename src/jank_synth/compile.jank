@@ -109,7 +109,11 @@
                         {:path path :param k :value v :min (:min p) :max (:max p)}))
           :static (when-not (contains? (:values p) v)
                     (fail (str type " " k " must be one of " (pr-str (vec (sort (keys (:values p))))) ", got " (pr-str v))
-                          {:path path :param k :value v :allowed (vec (sort (keys (:values p))))})))))
+                          {:path path :param k :value v :allowed (vec (sort (keys (:values p))))}))
+          ;; Names only: the value is pasted into C++ as a string literal.
+          :text (when-not (and (string? v) (re-matches #"[A-Za-z0-9_.-]{1,64}" v))
+                  (fail (str type " " k " must be a name of letters, digits, _ . -; got " (pr-str v))
+                        {:path path :param k :value v})))))
     (when-let [id (:id params)]
       (when-not (keyword? id) (fail (str "node :id must be a keyword, got " (pr-str id)) {:path path :id id})))
     n))
@@ -242,8 +246,9 @@
   [{:keys [type id values]} slot-map]
   (into {} (for [k (nodes/param-keys type)
                  :let [p (get-in nodes/catalogue [type :params k])]]
-             [(name k) (if (= :live (:kind p))
-                         (str "p[" (get slot-map [id k]) "]")
+             [(name k) (case (:kind p)
+                         :live (str "p[" (get slot-map [id k]) "]")
+                         :text (str "\"" (get values k) "\"")
                          (get (:values p) (get values k)))])))
 
 (def ^:private globals
