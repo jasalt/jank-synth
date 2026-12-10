@@ -23,7 +23,10 @@
     (samples/load-dir!)
     (synth/note-on! 60 1.0)
     (doseq [n names]
-      (let [p (presets/load-preset n)]
+      (let [{p :patch pat :pattern} (presets/load-full n)]
+        (when pat
+          (check (str n " pattern fits the patch's voices")
+                 (every? #(< (:voice %) (get p :voices 1)) (:tracks pat))))
         (synth/load-patch! p)
         (e/render! 960)
         (let [{:keys [peak finite?]} (e/render! 24000)]
@@ -52,6 +55,23 @@
     (check "single-node voice round trip" (= p (presets/load-preset "test-single")))
     (presets/delete-preset! "test-single"))
   ;; Errors.
+  ;; A pattern saved with the preset comes back separately; the patch alone
+  ;; still loads.
+  (let [p {:voices 2 :voice [:osc] :chain [[:adsr {}]]}
+        pat {:bpm 98 :swing 0.2 :tracks [{:voice 0 :notes [36 nil 36 nil]} {:voice 1 :notes [nil 60 nil [62 0.5]]}]}]
+    (presets/save-preset! "test-pattern" p pat)
+    (check "pattern round trip" (= {:patch p :pattern pat} (presets/load-full "test-pattern")))
+    (check "patch without pattern" (= p (presets/load-preset "test-pattern")))
+    (check "no pattern = nil" (nil? (:pattern (presets/load-full "init"))))
+    (check "bad pattern rejected" (error-of #(presets/save-preset! "test-bad" p {:tracks [{:voice 99 :notes [1]}]})))
+    (check "pattern layout"
+           (= (str "{:voices 2\n :voice [:osc]\n :chain [[:adsr {}]]\n"
+                   " :pattern {:bpm 98\n"
+                   "           :swing 0.2\n"
+                   "           :tracks [{:notes [36 nil 36 nil] :voice 0}\n"
+                   "                    {:notes [nil 60 nil [62 0.5]] :voice 1}]}}\n")
+              (slurp "patches/test-pattern.edn")))
+    (presets/delete-preset! "test-pattern"))
   (check "missing preset" (= "nope" (:name (second (error-of #(presets/load-preset "nope"))))))
   (check "bad name" (error-of #(presets/load-preset "../etc/passwd")))
   (check "invalid patch not saved" (error-of #(presets/save-preset! "test-bad" {:voice [:svf]})))

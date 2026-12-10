@@ -1,10 +1,12 @@
 (ns jank-synth.presets
-  "Patches as EDN files in patches/ (name.edn), plus undo history.
+  "Patches as EDN files in patches/ (name.edn). A file may also carry a
+   step-sequencer :pattern (see jank-synth.seq) next to the patch keys.
 
    jank has no clojure.edn; read-string is used on data files only, and its
    errors (jank.error_ref, which carries no message) become ex-info."
   (:require [clojure.string :as str]
-            [jank-synth.compile :as c])
+            [jank-synth.compile :as c]
+            [jank-synth.seq :as seq])
   (:include "filesystem" "string"))
 
 ;; file-seq is unported in jank ("TODO: port file-seq"); list in C++.
@@ -39,8 +41,9 @@
     (throw (ex-info (str "jank-synth: preset name must be letters, digits, - or _, got " (pr-str name))
                     {:name name}))))
 
-(defn parse
-  "EDN string -> validated patch. Throws ex-info."
+(defn parse-full
+  "EDN string -> {:patch p :pattern pattern-or-nil}, both validated.
+   Throws ex-info."
   [s source]
   (let [v (try (read-string s)
                (catch cpp/jank.runtime.object_ref e
@@ -49,20 +52,52 @@
                  (throw (ex-info (str "jank-synth: can't read " source ": " (cpp/.what e)) {:source source})))
                (catch cpp/jank.error_ref _
                  (throw (ex-info (str "jank-synth: can't read " source ": not valid EDN") {:source source}))))]
-    (c/validate v)
-    v))
+    (when-not (map? v) (throw (ex-info (str "jank-synth: " source " is not a map") {:source source})))
+    (let [patch (dissoc v :pattern)
+          pattern (:pattern v)]
+      (c/validate patch)
+      (when pattern (seq/normalise pattern))
+      {:patch patch :pattern pattern})))
 
-(defn load-preset
-  "Read and validate patches/<name>.edn."
+(defn parse
+  "EDN string -> validated patch (any :pattern dropped). Throws ex-info."
+  [s source]
+  (:patch (parse-full s source)))
+
+(defn load-full
+  "Read and validate patches/<name>.edn: {:patch p :pattern pattern-or-nil}."
   [name]
   (check-name! name)
   (let [s (try (slurp (path name))
                (catch cpp/std.exception _
                  (throw (ex-info (str "jank-synth: no preset " name) {:name name :path (path name)}))))]
-    (parse s (path name))))
+    (parse-full s (path name))))
+
+(defn load-preset
+  "Read and validate patches/<name>.edn; the patch alone."
+  [name]
+  (:patch (load-full name)))
+
+(defn- edn-map
+  "A flat map as EDN without commas, keys sorted."
+  [m]
+  (str "{" (str/join " " (for [[k v] (sort-by key m)] (str (pr-str k) " " (pr-str v)))) "}"))
+
+(defn- render-pattern
+  "A seq pattern as EDN, one track per line:
+   :pattern {:bpm 98
+             :tracks [{...}
+                      {...}]}"
+  [p]
+  (let [ind "\n           "
+        top (for [[k v] (sort-by key (dissoc p :tracks))] (str (pr-str k) " " (pr-str v)))
+        tracks (when (seq (:tracks p))
+                 [(str ":tracks [" (str/join (str ind "         ") (map edn-map (:tracks p))) "]")])]
+    (str ":pattern {" (str/join ind (concat top tracks)) "}")))
 
 (defn render-edn
-  "A patch as EDN, one node per line, sections in a fixed order."
+  "A patch as EDN, one node per line, sections in a fixed order; a
+   :pattern key (seq pattern) goes last."
   [patch]
   (let [section (fn [k]
                   (let [v (get patch k)
@@ -79,17 +114,21 @@
                         [(section :voice)]
                         (when (seq (:chain patch)) [(section :chain)])
                         (when (seq (:fx patch)) [(section :fx)])
-                        (when (seq (:mod patch)) [(section :mod)]))]
+                        (when (seq (:mod patch)) [(section :mod)])
+                        (when (:pattern patch) [(render-pattern (:pattern patch))]))]
     (str "{" (str/join "\n " entries) "}\n")))
 
 (defn save-preset!
-  "Validate and write patch to patches/<name>.edn. Returns the path."
-  [name patch]
-  (check-name! name)
-  (c/validate patch)
-  (cpp/jsynth.presets.ensure_dir dir)
-  (spit (path name) (render-edn patch))
-  (path name))
+  "Validate and write patch (and optionally a seq pattern) to
+   patches/<name>.edn. Returns the path."
+  ([name patch] (save-preset! name patch nil))
+  ([name patch pattern]
+   (check-name! name)
+   (c/validate patch)
+   (when pattern (seq/normalise pattern))
+   (cpp/jsynth.presets.ensure_dir dir)
+   (spit (path name) (render-edn (cond-> patch pattern (assoc :pattern pattern))))
+   (path name)))
 
 (defn list-presets
   "Preset names in patches/, sorted."
