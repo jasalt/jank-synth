@@ -9,6 +9,7 @@
             [jank-synth.midi :as midi]
             [jank-synth.presets :as presets]
             [jank-synth.samples :as samples]
+            [jank-synth.nodes :as nodes]
             [jank-synth.seq :as seq]
             [jank-synth.ui :as ui])
   (:include "jank_synth/patch.hpp" "jank_qt/native.hpp" "QPixmap" "QAbstractButton" "QKeyEvent" "QApplication" "cstdlib" "thread" "chrono"))
@@ -200,6 +201,28 @@ inline bool save(long long id, char const *path) {
                (check "pattern track 1 step 2"
                       (= 48 (get-in (ui/grid->pattern @ui/grid) [:tracks 1 :notes 2])))
                (qt/set! (find "seq-swing") :value 30))
+          ;; Lock lane: defaults to the svf cutoff; a step's box locks the
+          ;; knob's value, its slider changes it.
+          #(do (check (str "lock target " (ui/lock-target)) (= [:ladder :cutoff] (ui/lock-target)))
+               (check "lock slider off until locked" (not (qt/get (find "lock-3") :enabled)))
+               (click! (find "lock-on-3")))
+          #(do (check (str "step 3 locked at the knob: " (:locks @ui/grid))
+                      (= (double (synth/get-param :ladder :cutoff))
+                         (double (get-in @ui/grid [:locks 3 [:ladder :cutoff]]))))
+               (check "lock slider enabled" (qt/get (find "lock-3") :enabled))
+               (qt/set! (find "lock-3") :value (ui/->slider (get-in nodes/catalogue [:ladder :params :cutoff]) 4000)))
+          #(do (check (str "lock value from the slider: " (get-in @ui/grid [:locks 3 [:ladder :cutoff]]))
+                      (< 3900 (get-in @ui/grid [:locks 3 [:ladder :cutoff]]) 4100))
+               (check "lock reaches the engine's pattern"
+                      (= (get-in @ui/grid [:locks 3]) (get-in @seq/pattern [:locks 3])))
+               (click! (find "lock-node-osc")))
+          #(do (check (str "lane switched to osc: " (ui/lock-target)) (= :osc (first (ui/lock-target))))
+               (check "cutoff lock kept" (get-in @ui/grid [:locks 3 [:ladder :cutoff]]))
+               (check "osc lane shows no lock on step 3" (not (qt/get (find "lock-on-3") :checked)))
+               (click! (find "lock-node-ladder")))
+          #(click! (find "lock-on-3"))
+          #(do (check (str "lock removed: " (:locks @ui/grid)) (empty? (get-in @ui/grid [:locks 3])))
+               (check "no locks in the pattern" (nil? (:locks (ui/grid->pattern @ui/grid)))))
           #(do (check "swing in the pattern" (= 0.3 (:swing (ui/grid->pattern @ui/grid))))
                (check "swing loaded" (= 0.3 (:swing @seq/pattern)))
                (click! (find "seq-play")))

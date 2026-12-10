@@ -368,12 +368,13 @@
 (defn grid->pattern
   "Editor grid -> seq pattern; track i plays voice i."
   [{:keys [bpm swing rows locks]}]
+  (let [locks (into {} (remove (comp empty? val) locks))]
   (cond-> {:bpm bpm :steps 16 :swing (/ (or swing 0) 100.0)
    :tracks (vec (map-indexed (fn [i {:keys [note on]}]
                                {:voice i :notes (mapv #(when (on %) note) (range 16))})
                              rows))}
-    ;; The grid doesn't edit locks; it keeps those a loaded pattern had.
-    (seq locks) (assoc :locks locks)))
+    ;; The lock lane edits [:locks step [node param]]; empty steps are dropped.
+    (seq locks) (assoc :locks locks))))
 
 (defn grid-empty? [g] (every? (comp empty? :on) (:rows g)))
 
@@ -394,12 +395,79 @@
       (cond-> {:bpm (int bpm) :swing (int (+ 0.5 (* 100 swing))) :playing? (:playing? @grid) :rows (vec rows)}
         (seq (:locks p)) (assoc :locks (:locks p))))))
 
+(defn lock-target
+  "The [node param] the lock lane edits: the chosen one if the patch still
+   has it, else a cutoff, else the first live param."
+  []
+  (let [ns (get-in @synth/state [:layout :nodes])
+        live (for [n ns :when (not= :mod (:section n)) k (nodes/live-params (:type n))] [(:id n) k])
+        want (:lock-target @grid)]
+    (cond (some #{want} live) want
+          :else (or (first (filter #(= :cutoff (second %)) live)) (first live)))))
+
+(defn- lock-spec [[id k]]
+  (let [n (first (filter #(= id (:id %)) (get-in @synth/state [:layout :nodes])))]
+    (get-in nodes/catalogue [(:type n) :params k])))
+
 (defn- sync-seq!
   "Push the grid to the engine; play or stop to match."
   []
   (let [g @grid]
     (report! #(do (seq/load! (grid->pattern g))
                   (if (:playing? g) (seq/play!) (seq/stop!))))))
+
+(defn- lock-lane
+  "Parameter locks for one [node param]: pick it, then per step a toggle and
+   a vertical slider for the value the step locks the param to."
+  []
+  (let [target (lock-target)
+        ns (remove #(= :mod (:section %)) (get-in @synth/state [:layout :nodes]))
+        [tid tk] target
+        spec (when target (lock-spec target))
+        locks (:locks @grid)
+        set-lock! (fn [st v] (swap! grid (fn [g] (if (nil? v)
+                                                   (update-in g [:locks st] dissoc target)
+                                                   (assoc-in g [:locks st target] v))))
+                    (sync-seq!))]
+    (list
+     [:QWidget {:key "lock-pick" :layout [:hbox {:margins 0 :spacing 2}]}
+      [:QLabel {:text "Lock" :minimum-size {:width 58 :height 0}
+                :tool-tip "Parameter locks: a step can set a live param for its length"}]
+      (for [n ns :when (seq (nodes/live-params (:type n)))]
+        [:QPushButton {:key (name (:id n)) :text (name (:id n)) :checkable true
+                       :checked (= tid (:id n)) :object-name (wname :lock-node (:id n))
+                       :on {:clicked (fn [] (swap! grid assoc :lock-target
+                                                   [(:id n) (default-target-param (:type n))]))}}])
+      [:QLabel {:key "sep" :text "·"}]
+      (when target
+        (for [k (nodes/live-params (:type (first (filter #(= tid (:id %)) ns))))]
+          [:QPushButton {:key (name k) :text (name k) :checkable true :checked (= tk k)
+                         :object-name (wname :lock-param tid k)
+                         :on {:clicked (fn [] (swap! grid assoc :lock-target [tid k]))}}]))
+      [:QWidget {:key "pad" :stretch 1}]]
+     (when target
+       [:QWidget {:key "lock-steps" :layout [:hbox {:margins 0 :spacing 1}]}
+        [:QLabel {:text (name tk) :minimum-size {:width 60 :height 0} :maximum-size {:width 60 :height 60}}]
+        (for [st (range 16)]
+          (let [v (get-in locks [st target])]
+            [:QWidget {:key (str st) :layout [:vbox {:margins 0 :spacing 0}]}
+             [:QSlider {:orientation :vertical :minimum 0 :maximum steps
+                        :minimum-size {:width 26 :height 44} :maximum-size {:width 26 :height 44}
+                        :enabled (some? v)
+                        :value (->slider spec (or v (synth/get-param tid tk)))
+                        :tool-tip (if v (str (name tk) " " (fmt v)) "click the box below to lock")
+                        :object-name (str "lock-" st)
+                        :on {:value-changed (fn [pos]
+                                              (let [cur (get-in @grid [:locks st target])]
+                                                (when (and cur (not= pos (->slider spec cur)))
+                                                  (set-lock! st (<-slider spec pos)))))}}]
+             [:QPushButton {:checkable true :checked (some? v) :object-name (str "lock-on-" st)
+                            :maximum-size {:width 26 :height 14}
+                            :style-sheet "QPushButton:checked { background: #e0b05e }"
+                            :on {:clicked (fn []
+                                            (set-lock! st (when-not (get-in @grid [:locks st target])
+                                                            (synth/get-param tid tk))))}}]]))
+        [:QWidget {:key "pad" :stretch 1}]]))))
 
 (defn seq-view []
   (let [{:keys [bpm swing playing? rows]} @grid
@@ -440,7 +508,8 @@
                                          (swap! grid update-in [:rows r :on]
                                                 #(if (% st) (disj % st) (conj % st)))
                                          (sync-seq!))}}])
-        [:QWidget {:key "pad" :stretch 1}]])]))
+        [:QWidget {:key "pad" :stretch 1}]])
+     (lock-lane)]))
 
 ;; ---- scope and keyboard ------------------------------------------------------
 
