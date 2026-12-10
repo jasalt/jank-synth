@@ -10,7 +10,7 @@
             [jank-synth.presets :as presets]
             [jank-synth.seq :as seq]
             [jank-synth.ui :as ui])
-  (:include "jank_qt/native.hpp" "QPixmap" "QAbstractButton" "QKeyEvent" "QApplication" "cstdlib"))
+  (:include "jank_synth/patch.hpp" "jank_qt/native.hpp" "QPixmap" "QAbstractButton" "QKeyEvent" "QApplication" "cstdlib"))
 
 (cpp/raw "namespace jsynth_editor_test {
 inline void click(long long id) {
@@ -53,6 +53,9 @@ inline bool save(long long id, char const *path) {
     (swap! failures conj "click! on a missing widget")))
 
 (defn -main [& _]
+  ;; Keep the user's midi.edn out of it; learned mappings save to target/.
+  (alter-var-root #'midi/mappings-file (constantly "target/editor-test-midi.edn"))
+  (cpp/jsynth.run_command "rm -f target/editor-test-midi.edn")
   (synth/start! {:driver :null})
   (e/set-gain! 0.5)
   ;; Mono, everything in :chain: the panel/edit checks below rely on it.
@@ -130,6 +133,7 @@ inline bool save(long long id, char const *path) {
                (midi/pump!))
           #(do (check "learned CC 20" (= "CC 20" (qt/get (find "learn-adsr-sustain") :text)))
                (check "CC applied" (= 0.0 (synth/get-param :adsr :sustain)))
+               (check "learned mapping saved" (re-find #"20 nil :adsr :sustain" (slurp "target/editor-test-midi.edn")))
                (click! (find "learn-adsr-sustain")))
           #(click! (find "learn-adsr-sustain"))
           #(do (check "click while armed unmaps" (and (nil? (midi/cc-of :adsr :sustain)) (nil? (midi/armed))))

@@ -570,6 +570,12 @@
                      :error-label error-label :presets preset-box})
     (sync-seq!)
     (samples/load-dir!)
+    (report! #(midi/load-mappings!))
+    ;; Learned CC mappings persist in midi.edn.
+    (add-watch midi/config ::save-cc
+               (fn [_ _ old new]
+                 (when (not= (:cc old) (:cc new))
+                   (report! #(midi/save-mappings!)))))
     ;; MIDI is optional: no sequencer device (containers) -> say so.
     (swap! view-state assoc :midi
            (try (let [n (midi/open!)] (str "MIDI: " n " source" (when (not= 1 n) "s")))
