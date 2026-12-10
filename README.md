@@ -199,6 +199,23 @@ patches need no changes to be sequenced. Calling `play!` again with an
 edited pattern takes effect from the next step. See the `jank-synth.seq`
 docstring for every key.
 
+## MIDI input
+
+The editor opens an ALSA sequencer client called `jank-synth` and connects
+every MIDI source it finds at startup; notes play through the same voice
+allocator as the computer keyboard. Connect a device plugged in later with
+`aconnect <device> jank-synth`. Map a controller to a live param from the
+REPL:
+
+```clojure
+(require '[jank-synth.midi :as midi])
+(midi/learn! :svf :cutoff 74)   ; CC 74 sweeps the filter, log-scaled
+```
+
+CC 123 releases every note. Pitch bend and program change reach handlers
+registered with `midi/on-event!`. Without `/dev/snd/seq` (some containers)
+the editor runs without MIDI and says so in the status line.
+
 ## The M0 spike
 
 `./run spike` (or `./dev spike`) is the first prototype: one hand-written
@@ -340,10 +357,10 @@ multi-line forms fail there.
 
 ```
 examples/jank_synth/  editor, spike, demo, soak, recompile_bench, dev_*
-native/jank_synth/    engine.hpp, patch.hpp, registry.cpp
-src/jank_synth/       engine, nodes, compile, core, presets, seq, ui
+native/jank_synth/    engine.hpp, patch.hpp, registry.cpp, midi.cpp
+src/jank_synth/       engine, nodes, compile, core, presets, seq, midi, ui
 patches/              EDN presets
-test/jank_synth/      engine, spike, compile, presets, editor, seq tests
+test/jank_synth/      engine, spike, compile, presets, editor, seq, midi tests
 docs/                 findings.md (measurements), gotchas.md (pitfalls)
 vendor/DaisySP        submodule
 scripts/env.sh        compiler flags; builds target/*.so

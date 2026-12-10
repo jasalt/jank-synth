@@ -216,3 +216,15 @@ demos print.
 directories in `$TMPDIR`. On a tmpfs `/tmp` a few `./run-tests` runs fill it
 and builds die with "Disk quota exceeded". `build.sh` points `TMPDIR` at
 `target/tmp` and removes it when done.
+
+### `case` with a literal `nil` branch can crash at runtime
+
+```clojure
+(defn h [kind a] (case kind :on (inc a) :off nil nil))
+(h :on 1) ; error: An object of type `nil` was expected here, but a
+          ; `small_integer` was provided instead.
+```
+
+jank seems to infer the `case` result type from the `nil` branch. Avoid
+literal `nil` branches next to value-returning ones (use `(do nil)`-free
+designs: return the same kind of value from every branch, or use `cond`).
