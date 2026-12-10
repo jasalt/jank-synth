@@ -158,8 +158,10 @@ String, modal and drums are struck on each note and decay by themselves; an
 `:adsr` with long release lets them ring.
 
 The granular player reads a named sample. The editor loads every WAV in
-`samples/` at startup, named after the file (`samples/voice.wav` is
-`"voice"`); from the REPL use `(samples/load-wav! "name" "path.wav")`. Any
+`samples/` at startup on a background thread, so long files don't hold
+up the window (the status line shows progress, and the playing patch
+restarts to pick them up when loading is done). Samples are named after
+the file (`samples/voice.wav` is `"voice"`); from the REPL use `(samples/load-wav! "name" "path.wav")`. Any
 bit depth, rate and channel count works: files are mixed to mono and
 resampled. A sample plays at its own pitch on C4. Patches keep the buffer
 they started with, so reloading a sample takes effect on the next compile

@@ -101,7 +101,7 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 - [x] save CC mappings (midi.edn, saved on change, loaded at editor start)
 - [x] granular player on a loaded WAV (samples in libjanksynth as
       shared_ptr buffers patches hold; samples/ dir loaded by the editor)
-- [ ] sample loading in the background (jank-qt task/start!) for long files
+- [x] sample loading in the background (jank-qt task/start!; status line shows progress, patch reloads when done)
 
 ## M4
 
