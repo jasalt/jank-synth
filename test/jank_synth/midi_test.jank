@@ -1,0 +1,72 @@
+(ns jank-synth.midi-test
+  "MIDI: injected events play and release voices, velocity scales, CC
+   learn maps onto a param's range, channel filter, opening ALSA either
+   works or fails with a clear error (no sequencer in CI sandboxes)."
+  (:require [jank-synth.core :as synth]
+            [jank-synth.compile :as c]
+            [jank-synth.engine :as e]
+            [jank-synth.midi :as midi]))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+(defn- near? [a b eps] (< (abs (- a b)) eps))
+(defn- slot [v k] (e/param (c/note-slot v k)))
+
+(defn -main [& _]
+  (e/set-sample-rate! 48000)
+  (synth/load-patch! {:voices 4 :voice [:osc] :chain [[:svf {:cutoff 1000}] [:adsr {}]]})
+  ;; Notes.
+  (midi/inject! :note-on 0 69 127)
+  (midi/inject! :note-on 0 60 64)
+  (check "pumped 2" (= 2 (midi/pump!)))
+  (check "voice 0 A4" (and (near? (slot 0 :pitch) 440 0.01) (= 1.0 (slot 0 :gate))))
+  (check "voice 1 C4, velocity 64/127" (and (near? (slot 1 :pitch) 261.63 0.01)
+                                            (near? (slot 1 :velocity) (/ 64 127.0) 1e-6)))
+  (midi/inject! :note-off 0 69 0)
+  (midi/pump!)
+  (check "note-off releases only A4" (and (= 0.0 (slot 0 :gate)) (= 1.0 (slot 1 :gate))))
+  ;; CC learn: 0 -> min, 127 -> max, log scale for cutoff.
+  (midi/learn! :svf :cutoff 74)
+  (midi/inject! :cc 0 74 127)
+  (midi/pump!)
+  (check "cc 127 -> max cutoff" (near? (synth/get-param :svf :cutoff) 16000 1))
+  (midi/inject! :cc 3 74 0)
+  (midi/pump!)
+  (check "omni: cc on channel 3 -> min cutoff" (near? (synth/get-param :svf :cutoff) 20 0.01))
+  (midi/inject! :cc 0 74 64)
+  (midi/pump!)
+  (let [v (synth/get-param :svf :cutoff)]
+    (check (str "cc 64 log-scaled (~570 Hz): " v) (< 500 v 650)))
+  (check "patch data follows" (near? (get-in (synth/patch) [:chain 0 1 :cutoff]) (synth/get-param :svf :cutoff) 0.01))
+  ;; Unmapped CC 123: all notes off.
+  (midi/inject! :cc 0 123 0)
+  (midi/pump!)
+  (check "cc 123 all notes off" (= 0.0 (slot 1 :gate)))
+  ;; Channel filter.
+  (swap! midi/config assoc :channel 2)
+  (midi/inject! :note-on 0 72 100)
+  (midi/pump!)
+  (check "channel 0 ignored" (every? #(= 0.0 (slot % :gate)) (range 4)))
+  (midi/inject! :note-on 2 72 100)
+  (midi/pump!)
+  (check "channel 2 plays" (some #(= 1.0 (slot % :gate)) (range 4)))
+  (swap! midi/config assoc :channel nil)
+  ;; Handlers see every event.
+  (let [seen (atom [])]
+    (midi/on-event! #(swap! seen conj %))
+    (midi/inject! :pitch-bend 0 -8192 0)
+    (midi/pump!)
+    (check "handler got pitch bend" (= [{:kind :pitch-bend :channel 0 :a -8192 :b 0}] @seen)))
+  ;; Queue overflow is counted, not fatal.
+  (dotimes [_ 1100] (midi/inject! :cc 0 1 0))
+  (check "overflow counted" (= 76 (midi/dropped)))
+  (check "drains 1024" (= 1024 (midi/pump!)))
+  ;; ALSA: works, or a clear ex-info.
+  (let [r (try (midi/open!) (catch cpp/jank.runtime.object_ref ex (ex-message ex)))]
+    (check (str "open: " r) (or (integer? r) (and (string? r) (re-find #"^MIDI: snd_seq_open" r))))
+    (println "midi open ->" r (if (midi/open?) (midi/sources) ""))
+    (midi/close!))
+  (if (empty? @failures)
+    (println "midi notes, cc learn, channels and queue passed")
+    (do (doseq [f @failures] (println "FAILED:" f))
+        (cpp/exit 1))))
