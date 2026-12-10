@@ -171,6 +171,28 @@
     (synth/note-off!)
     (e/render! (* 48000 4))
     (check (str label " decays") (< (:peak (e/render! 4800)) (* 0.2 0.02 50))))
+  ;; Resonator processors: a noise burst rings on at the note's pitch, and
+  ;; with no excitation they're silent.
+  (doseq [[label node] [["resonator" [:resonator {:damping 0.8}]]
+                        ["karplus" [:karplus {:damping 0.8}]]]]
+    (synth/note-off!)
+    (render {:voice [:noise {:level 0}] :chain [node]} 4800)
+    (check (str label " silent without input") (< (:peak (e/render! 4800)) 1e-4))
+    (synth/note-on! 57 1.0)
+    (render {:voice [:noise {:level 1}]
+             :chain [[:adsr {:attack 0.001 :decay 0.005 :sustain 0 :release 0.005}] node]}
+            2400)
+    (let [{:keys [peak finite?]} (e/render! 4800)
+          s (e/offline-samples 0 4800)
+          v (vec s)
+          ;; The period is the first lag whose autocorrelation is near the
+          ;; best one (multiples of it correlate too): 48000/220 = 218.
+          corr (fn [lag] (reduce + (map * (subvec v 0 2400) (subvec v lag (+ lag 2400)))))
+          cs (mapv corr (range 50 400))
+          best (apply max cs)
+          lag (+ 50 (first (keep-indexed (fn [i c] (when (>= c (* 0.9 best)) i)) cs)))]
+      (check (str label " rings after the burst, peak " peak) (and finite? (> peak 0.005) (< peak 10)))
+      (check (str label " rings at the note, period " lag) (<= 214 lag 222))))
   (synth/note-on! 57 1.0)
   ;; Sine level and pitch.
   (let [{:keys [peak rms]} (render {:voice [:osc {:shape :sine :level 0.5}]} 48000)]

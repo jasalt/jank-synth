@@ -236,6 +236,36 @@
     :prelude "if({trig}) {m}.Retrigger(false);"
     :tick "x *= {m}.Process({gate}) * {vel};"}
 
+   :resonator
+   {:doc "Modal resonator tuned to the note, excited by its input (noise through a short env). Structure 0.25-0.3 is harmonic, lower or higher is bell-like"
+    :role :process
+    :class "daisysp::Resonator"
+    :init "{m}.Init(0.015f, 24, {sr});"
+    :params {:structure {:kind :live :default 0.27 :min 0 :max 1}
+             :brightness {:kind :live :default 0.5 :min 0 :max 1}
+             :damping {:kind :live :default 0.6 :min 0 :max 1}
+             :level {:kind :live :default 1 :min 0 :max 4}}
+    :block {:structure "{m}.SetStructure({v});"
+            :brightness "{m}.SetBrightness({v});"
+            :damping "{m}.SetDamping({v});"}
+    :prelude "{m}.SetFreq({pitch});"
+    :tick "x = {m}.Process(x) * {level};"}
+
+   :karplus
+   {:doc "Karplus-Strong string tuned to the note, excited by its input"
+    :role :process
+    :class "daisysp::String"
+    :init "{m}.Init({sr});"
+    :params {:nonlinearity {:kind :live :default 0 :min -1 :max 1}
+             :brightness {:kind :live :default 0.5 :min 0 :max 1}
+             :damping {:kind :live :default 0.5 :min 0 :max 1}
+             :level {:kind :live :default 1 :min 0 :max 4}}
+    :block {:nonlinearity "{m}.SetNonLinearity({v});"
+            :brightness "{m}.SetBrightness({v});"
+            :damping "{m}.SetDamping({v});"}
+    :prelude "{m}.SetFreq({pitch});"
+    :tick "x = {m}.Process(x) * {level};"}
+
    :overdrive
    {:doc "Soft-clipping overdrive"
     :role :process
