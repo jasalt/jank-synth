@@ -1,0 +1,11 @@
+{:voices 4
+ :voice [:osc {:shape :saw :level 0.5}]
+ :chain [[:svf {:id :body :mode :low :cutoff 500 :res 0.3}]
+         [:svf {:id :air :mode :band :cutoff 2500 :res 0.7 :from :in}]
+         [:crush {:from :air}]
+         [:mix {:of [:body :crush] :a 1 :b 0.5}]
+         [:adsr {:attack 0.005 :decay 0.3 :sustain 0.5 :release 0.4}]]
+ :fx [[:delay {:time 0.3 :feedback 0.35 :mix 1}]
+      [:mix {:id :wet :of [:in :delay] :a 1 :b 0.3}]
+      [:limiter {}]]
+ :mod [[:lfo {:to [:air :cutoff] :rate 0.4 :amount 0.25}]]}
