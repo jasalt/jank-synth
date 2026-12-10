@@ -78,7 +78,8 @@
         entries (concat (when (contains? patch :voices) [(str ":voices " (:voices patch))])
                         [(section :voice)]
                         (when (seq (:chain patch)) [(section :chain)])
-                        (when (seq (:fx patch)) [(section :fx)]))]
+                        (when (seq (:fx patch)) [(section :fx)])
+                        (when (seq (:mod patch)) [(section :mod)]))]
     (str "{" (str/join "\n " entries) "}\n")))
 
 (defn save-preset!
