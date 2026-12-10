@@ -113,11 +113,34 @@
                          ["overdrive" {:voice [:osc {:shape :sine}] :chain [[:overdrive {:drive 0.8}]]}]
                          ["delay" {:voice [:osc] :chain [[:delay {:time 0.01 :feedback 0.5}]]}]
                          ["limiter" {:voice [[:osc] [:osc {:detune 7}] [:noise {:level 1}]]
-                                     :chain [[:limiter {:gain 4}]]}]]]
+                                     :chain [[:limiter {:gain 4}]]}]
+                         ["fm" {:voice [:fm {:ratio 3 :index 2}]}]
+                         ["chorus" {:voice [:osc] :fx [[:chorus {}]]}]
+                         ["flanger" {:voice [:osc] :fx [[:flanger {}]]}]
+                         ["phaser" {:voice [:osc] :fx [[:phaser {}]]}]
+                         ["tremolo" {:voice [:osc] :fx [[:tremolo {:shape :square}]]}]
+                         ["fold" {:voice [:osc {:shape :sine :level 0.5}] :chain [[:fold {:gain 5}]]}]
+                         ["crush" {:voice [:osc] :chain [[:crush {}]]}]]]
     (let [{:keys [peak finite?]} (render patch 9600)]
       (check (str label " finite") finite?)
       (check (str label " non-silent") (> peak 0.01))
       (check (str label " bounded") (< peak 10))))
+  ;; Struck sources sound on a new note and decay by themselves.
+  (doseq [[label node] [["string" [:string {}]] ["modal" [:modal {}]] ["kick" [:kick {}]]
+                        ["snare" [:snare {}]] ["hihat" [:hihat {}]]]]
+    (synth/note-off!)
+    ;; A fresh patch has fresh (silent) voices; the gate is off, so nothing
+    ;; may strike until the next note-on.
+    (render {:voices 2 :voice node} 4800)
+    (let [quiet (:peak (e/render! 4800))]
+      (check (str label " silent before a note, peak " quiet) (< quiet 0.01)))
+    (synth/note-on! 57 1.0)
+    (let [hit (e/render! 2400)]
+      (check (str label " struck, peak " (:peak hit)) (and (:finite? hit) (> (:peak hit) 0.02))))
+    (synth/note-off!)
+    (e/render! (* 48000 4))
+    (check (str label " decays") (< (:peak (e/render! 4800)) (* 0.2 0.02 50))))
+  (synth/note-on! 57 1.0)
   ;; Sine level and pitch.
   (let [{:keys [peak rms]} (render {:voice [:osc {:shape :sine :level 0.5}]} 48000)]
     (check "sine peak = level" (< (abs (- peak 0.5)) 0.02))
