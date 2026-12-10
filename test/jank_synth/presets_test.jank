@@ -58,7 +58,7 @@
   ;; A pattern saved with the preset comes back separately; the patch alone
   ;; still loads.
   (let [p {:voices 2 :voice [:osc] :chain [[:adsr {}]]}
-        pat {:bpm 98 :swing 0.2 :tracks [{:voice 0 :notes [36 nil 36 nil]} {:voice 1 :notes [nil 60 nil [62 0.5]]}]}]
+        pat {:bpm 98 :swing 0.2 :locks {3 {[:osc :level] 0.2}} :tracks [{:voice 0 :notes [36 nil 36 nil]} {:voice 1 :notes [nil 60 nil [62 0.5]]}]}]
     (presets/save-preset! "test-pattern" p pat)
     (check "pattern round trip" (= {:patch p :pattern pat} (presets/load-full "test-pattern")))
     (check "patch without pattern" (= p (presets/load-preset "test-pattern")))
@@ -67,6 +67,7 @@
     (check "pattern layout"
            (= (str "{:voices 2\n :voice [:osc]\n :chain [[:adsr {}]]\n"
                    " :pattern {:bpm 98\n"
+                   "           :locks {3 {[:osc :level] 0.2}}\n"
                    "           :swing 0.2\n"
                    "           :tracks [{:notes [36 nil 36 nil] :voice 0}\n"
                    "                    {:notes [nil 60 nil [62 0.5]] :voice 1}]}}\n")

@@ -6,6 +6,7 @@
  :fx [[:crush {:downsample 0.1 :crush 0.2}]
       [:limiter {}]]
  :pattern {:bpm 120
+           :locks {14 {[:crush :crush] 0.8} 15 {[:crush :crush] 0.9}}
            :swing 0.1
            :tracks [{:notes [36 nil nil nil 36 nil nil nil 36 nil nil nil 36 nil nil nil] :voice 0}
                     {:notes [nil nil 48 nil nil nil 48 nil nil nil 48 nil nil nil 48 48] :voice 1}]}}

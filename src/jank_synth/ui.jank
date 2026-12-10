@@ -366,11 +366,13 @@
 
 (defn grid->pattern
   "Editor grid -> seq pattern; track i plays voice i."
-  [{:keys [bpm swing rows]}]
-  {:bpm bpm :steps 16 :swing (/ (or swing 0) 100.0)
+  [{:keys [bpm swing rows locks]}]
+  (cond-> {:bpm bpm :steps 16 :swing (/ (or swing 0) 100.0)
    :tracks (vec (map-indexed (fn [i {:keys [note on]}]
                                {:voice i :notes (mapv #(when (on %) note) (range 16))})
-                             rows))})
+                             rows))}
+    ;; The grid doesn't edit locks; it keeps those a loaded pattern had.
+    (seq locks) (assoc :locks locks)))
 
 (defn grid-empty? [g] (every? (comp empty? :on) (:rows g)))
 
@@ -388,7 +390,8 @@
                    {:note (or (first notes) (get-in @grid [:rows v :note]))
                     :on (set (keep-indexed (fn [i x] (when x i)) st))})))]
     (when (and (every? some? rows) (every? #(<= 0 (:voice %) 3) (:tracks n)))
-      {:bpm (int bpm) :swing (int (+ 0.5 (* 100 swing))) :playing? (:playing? @grid) :rows (vec rows)})))
+      (cond-> {:bpm (int bpm) :swing (int (+ 0.5 (* 100 swing))) :playing? (:playing? @grid) :rows (vec rows)}
+        (seq (:locks p)) (assoc :locks (:locks p))))))
 
 (defn- sync-seq!
   "Push the grid to the engine; play or stop to match."
