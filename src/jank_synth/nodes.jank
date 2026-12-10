@@ -32,7 +32,8 @@
    {pitch} note pitch in Hz, {gate} bool gate, {trig} bool retrigger this
    block, {vel} velocity 0..1. Nodes using the note placeholders are
    per-voice only (not allowed in a patch's :fx)."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str])
+  (:include "cmath"))
 
 (def catalogue
   {:osc
@@ -350,6 +351,32 @@
   (let [{:keys [init block tick prelude post]} (node type)
         text (apply str init tick prelude post (vals block))]
     (boolean (some #(str/includes? text %) note-placeholders))))
+
+;; ---- param value <-> 0..1 (sliders, MIDI CC) -----------------------------------
+
+(defn log-scale?
+  "Live params spanning two decades or more (cutoff, rate) feel right on a
+   log scale."
+  [{:keys [min max]}]
+  (and (pos? min) (>= (/ (double max) min) 100)))
+
+(defn ->unit
+  "Param value -> position in 0..1."
+  [spec v]
+  (let [{:keys [min max]} spec
+        t (if (log-scale? spec)
+            (/ (cpp/std.log (cpp/cast cpp/double (/ (double v) min)))
+               (cpp/std.log (cpp/cast cpp/double (/ (double max) min))))
+            (/ (- v min) (double (- max min))))]
+    (clojure.core/max 0.0 (clojure.core/min 1.0 t))))
+
+(defn <-unit
+  "Position in 0..1 -> param value."
+  [spec t]
+  (let [{:keys [min max]} spec]
+    (if (log-scale? spec)
+      (* min (cpp/std.pow (cpp/cast cpp/double (/ (double max) min)) (cpp/cast cpp/double t)))
+      (+ min (* t (- max min))))))
 
 (defn uses-gate?
   "Does a node type follow the note gate (so idle voices fall silent)?"
