@@ -1,0 +1,7 @@
+{:voices 6
+ :voice [:noise {:level 1}]
+ :chain [[:adsr {:attack 0.001 :decay 0.004 :sustain 0 :release 0.004}]
+         [:resonator {:structure 0.6 :brightness 0.45 :damping 0.55 :level 2}]
+         [:karplus {:id :str :from :adsr :damping 0.7 :brightness 0.4 :level 0.5}]
+         [:mix {:of [:resonator :str]}]]
+ :fx [[:limiter {}]]}

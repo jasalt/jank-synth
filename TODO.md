@@ -83,7 +83,8 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 - [ ] modulation sources: MIDI mod wheel / CC as a modulator
 - [x] more DaisySP blocks: fm, string, modal, kick, snare, hihat; chorus,
       flanger, phaser, tremolo, wavefolder, bitcrusher
-- [ ] resonator / Karplus-Strong as processors (excited by the chain input)
+- [x] resonator / Karplus-Strong as processors (excited by the chain input;
+      test checks the ring's period by autocorrelation)
 - [x] step sequencer driven by the sample clock (engine.hpp `sequencer`,
       `jank-synth.seq`, editor grid; test checks onsets to the sample)
 - [ ] sequencer: swing, per-step params (p-locks), save patterns with presets
