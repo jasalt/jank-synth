@@ -61,20 +61,25 @@
                  (throw (ex-info (str "jank-synth: no preset " name) {:name name :path (path name)}))))]
     (parse s (path name))))
 
-(defn- render-edn
-  "A patch as EDN, one node per line."
+(defn render-edn
+  "A patch as EDN, one node per line, sections in a fixed order."
   [patch]
-  (let [nodes (fn [k] (let [v (get patch k)]
-                        (if (keyword? (first v)) [(pr-str v)] (map pr-str v))))
-        voice (nodes :voice)
-        chain (nodes :chain)
-        block (fn [k lines single?]
-                (if single?
-                  (str k " " (first lines))
-                  (str k " [" (str/join (str "\n" (apply str (repeat (+ 3 (count (str k))) " "))) lines) "]")))]
-    (str "{" (block ":voice" voice (keyword? (first (:voice patch))))
-         (when (seq (:chain patch)) (str "\n " (block ":chain" chain false)))
-         "}\n")))
+  (let [section (fn [k]
+                  (let [v (get patch k)
+                        key-str (str k)]
+                    (if (keyword? (first v))
+                      (str key-str " " (pr-str v))
+                      ;; Continuation lines line up under the first node:
+                      ;; one space for "{", the key, a space and "[".
+                      (str key-str " ["
+                           (str/join (str "\n" (apply str (repeat (+ 3 (count key-str)) " ")))
+                                     (map pr-str v))
+                           "]"))))
+        entries (concat (when (contains? patch :voices) [(str ":voices " (:voices patch))])
+                        [(section :voice)]
+                        (when (seq (:chain patch)) [(section :chain)])
+                        (when (seq (:fx patch)) [(section :fx)]))]
+    (str "{" (str/join "\n " entries) "}\n")))
 
 (defn save-preset!
   "Validate and write patch to patches/<name>.edn. Returns the path."

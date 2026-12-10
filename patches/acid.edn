@@ -1,6 +1,6 @@
 {:voice [:osc {:shape :saw}]
  :chain [[:ladder {:cutoff 600 :res 1.4 :drive 2}]
-         [:adsr {:attack 0.001 :decay 0.15 :sustain 0.2 :release 0.08}]
-         [:overdrive {:drive 0.5}]
-         [:delay {:time 0.375 :feedback 0.45 :mix 0.25}]
-         [:limiter {}]]}
+         [:adsr {:attack 0.001 :decay 0.15 :sustain 0.2 :release 0.08}]]
+ :fx [[:overdrive {:drive 0.5}]
+      [:delay {:time 0.375 :feedback 0.45 :mix 0.25}]
+      [:limiter {}]]}
