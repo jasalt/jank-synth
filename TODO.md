@@ -96,7 +96,7 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
       Untested against a real device: the sandbox has no /dev/snd/seq)
 - [x] MIDI: pitch bend and mod wheel routed into patches
 - [x] MIDI learn from the UI (learn button per slider; `midi/arm!`)
-- [ ] save CC mappings (with presets or a separate file)
+- [x] save CC mappings (midi.edn, saved on change, loaded at editor start)
 - [x] granular player on a loaded WAV (samples in libjanksynth as
       shared_ptr buffers patches hold; samples/ dir loaded by the editor)
 - [ ] sample loading in the background (jank-qt task/start!) for long files

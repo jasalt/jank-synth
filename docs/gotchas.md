@@ -266,3 +266,10 @@ into `target/export/test-<label>`.
 `(let [var (fn [id] ...)] (var x))` calls the `var` special form, not
 the local: "This `ns/x` cannot be resolved as a var". The same goes for
 other special forms (`fn`, `do`, `if`, `let`, `quote`, `throw`, `new`).
+
+## AOT needs every header a test touches
+
+A test calling `cpp/jsynth.run_command` passed under JIT, because another
+namespace had already included `jank_synth/patch.hpp`, but failed the
+AOT build with "Unable to find `run_command` within namespace `jsynth`".
+Each namespace must `(:include ...)` the headers of the C++ it calls.

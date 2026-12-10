@@ -271,7 +271,9 @@ every MIDI source it finds at startup; notes play through the same voice
 allocator as the computer keyboard. Connect a device plugged in later with
 `aconnect <device> jank-synth`. To map a controller to a slider, click
 **learn** beside it, then move the knob: the button then shows its CC.
-Clicking the button again removes the mapping. Or from the REPL:
+Clicking the button again removes the mapping. Mappings are saved to
+`midi.edn` (not in presets, since they belong to your controller) and
+loaded at startup. Or from the REPL:
 
 ```clojure
 (require '[jank-synth.midi :as midi])
