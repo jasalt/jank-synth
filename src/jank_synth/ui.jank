@@ -19,7 +19,8 @@
             [jank-synth.engine :as e]
             [jank-synth.nodes :as nodes]
             [jank-synth.presets :as presets]
-            [jank-synth.seq :as seq])
+            [jank-synth.seq :as seq]
+            [jank-synth.midi :as midi])
   (:include "jank_qt/native.hpp" "cmath" "QScrollArea"))
 
 ;; :error last error, :octave keyboard octave, :held {key note} held,
@@ -101,23 +102,11 @@
 
 (def steps 1000)
 
-(defn- log-scale? [{:keys [min max]}]
-  (and (pos? min) (>= (/ (double max) min) 100)))
-
 (defn ->slider [spec v]
-  (let [{:keys [min max]} spec
-        t (if (log-scale? spec)
-            (/ (cpp/std.log (cpp/cast cpp/double (/ (double v) min)))
-               (cpp/std.log (cpp/cast cpp/double (/ (double max) min))))
-            (/ (- v min) (double (- max min))))]
-    (int (+ 0.5 (* steps (clojure.core/max 0.0 (clojure.core/min 1.0 t)))))))
+  (int (+ 0.5 (* steps (nodes/->unit spec v)))))
 
 (defn <-slider [spec pos]
-  (let [{:keys [min max]} spec
-        t (/ pos (double steps))]
-    (if (log-scale? spec)
-      (* min (cpp/std.pow (cpp/cast cpp/double (/ (double max) min)) (cpp/cast cpp/double t)))
-      (+ min (* t (- max min))))))
+  (nodes/<-unit spec (/ pos (double steps))))
 
 (defn fmt
   "Short display of a param value."
@@ -329,6 +318,11 @@
 (defn tick!
   "Every ~33 ms: scope, stats, error, undo buttons, C++ view."
   [{:keys [scope status error undo redo source]}]
+  ;; Not report!: that clears the error line on every successful tick.
+  (when (midi/open?)
+    (try (midi/pump!)
+         (catch cpp/jank.runtime.object_ref ex
+           (swap! view-state assoc :error (str "MIDI: " (or (ex-message ex) (pr-str ex)))))))
   (let [raw (e/scope 1024)
         i (trigger-index raw)]
     (swap! view-state assoc :scope (subvec raw i (+ i 512))))
@@ -337,7 +331,8 @@
         {:keys [octave error]} @view-state]
     (qt/set! status :text (str "keys A–K play C" octave ", Z/X octave · " (name driver)
                                " · " (int (e/sample-rate)) " Hz · swaps " swaps
-                               " · xruns " xruns " · worst block " (int max-block-us) " µs"))
+                               " · xruns " xruns " · worst block " (int max-block-us) " µs"
+                               " · " (:midi @view-state)))
     (qt/set! (:error-label @windows) :text (or error ""))
     (qt/set! (:error-label @windows) :visible (boolean error)))
   (let [h @synth/history]
@@ -383,6 +378,10 @@
     (reset! windows {:win win :mount mount :seq-mount seq-mount
                      :error-label error-label :presets preset-box})
     (sync-seq!)
+    ;; MIDI is optional: no sequencer device (containers) -> say so.
+    (swap! view-state assoc :midi
+           (try (let [n (midi/open!)] (str "MIDI: " n " source" (when (not= 1 n) "s")))
+                (catch cpp/jank.runtime.object_ref _ "no MIDI")))
     (qt/on! load :clicked
             (fn [] (let [nm (qt/get preset-box :current-text)]
                       (report! #(synth/load-patch! (presets/load-preset nm)))
