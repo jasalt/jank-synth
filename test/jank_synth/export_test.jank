@@ -8,7 +8,8 @@
             [jank-synth.core :as synth]
             [jank-synth.engine :as e]
             [jank-synth.export :as export]
-            [jank-synth.samples :as samples])
+            [jank-synth.samples :as samples]
+            [jank-synth.seq :as seq])
   (:include "fstream" "cstring" "cmath" "jank_synth/engine.hpp"))
 
 (defonce failures (atom []))
@@ -60,6 +61,8 @@
                   :param (str "param " a " " b)
                   :bend (let [v (+ 8192 (int (* 8192 (/ a 2.0))))] (str "midi 224 " (bit-and v 127) " " (bit-shift-right v 7)))
                   :wheel (str "midi 176 1 " (int (* 127 a)))
+                  :play (str "transport " (:bpm a) " " b)
+                  :stop "transport stop"
                   (:render :warm) (str "render " a)))]
     (spit (str dir "/script.txt") (str (str/join "\n" lines) "\n"))
     (let [rc (cpp/jsynth.run_command (str "'" host "' '" plugin "' '" dir "/script.txt' '" dir "/out.f32' > '" dir "/host.log' 2>&1"))]
@@ -74,6 +77,10 @@
           :bend (do (synth/bend! (* 2.0 (/ (- (+ 8192 (int (* 8192 (/ a 2.0)))) 8192) 8192.0)))
                     (recur (rest steps) off diff peak))
           :wheel (do (synth/wheel! (/ (int (* 127 a)) 127.0)) (recur (rest steps) off diff peak))
+          ;; The engine starts from step 0; the plugin from transport beat b
+          ;; (0 here, so they agree).
+          :play (do (seq/play! a) (recur (rest steps) off diff peak))
+          :stop (do (seq/stop!) (recur (rest steps) off diff peak))
           :param (let [{:keys [node param]} (nth ps a)]
                    (synth/set! node param b)
                    (recur (rest steps) off diff peak))
@@ -88,11 +95,11 @@
 
 (defn- roundtrip
   "Export patch, build, and compare plugin vs engine on steps."
-  [host label patch steps]
+  [host label patch steps & [opts]]
   (let [dir (str "target/export/test-" label)
         _ (synth/note-off!)
         _ (reset! synth/voices {:clock 0 :by-voice {}})
-        x (export/clap! patch dir {:name (str "test " label)})
+        x (export/clap! patch dir (merge {:name (str "test " label)} opts))
         plugin (export/build! x)
         ;; Engine: a fresh instance, as the plugin's activate makes one.
         _ (synth/load-patch! patch)
@@ -150,6 +157,38 @@
                ;; Pitch bend and mod wheel arrive as MIDI in the plugin.
                [[:on 48 1.0] [:render 4800] [:on 55 0.6] [:bend -1.5] [:wheel 0.7] [:render 4800]
                 [:bend 0] [:wheel 0] [:off 48] [:off 55] [:render 4800]])
+    ;; The step sequencer pattern, swing and locks, on the host transport.
+    (let [pat {:bpm 150 :steps 8 :gate 0.6 :swing 0.2
+               :tracks [{:voice 0 :notes [48 nil 55 [60 0.5] nil 48 nil 51]}
+                        {:voice 1 :notes [nil 67 nil nil 70 nil nil nil]}]
+               :locks {2 {[:svf :cutoff] 3000} 5 {[:svf :cutoff] 200 [:osc :level] 0.2}}}
+          r (roundtrip host "pattern"
+                       {:voices 3
+                        :voice [:osc {:shape :saw :level 0.5}]
+                        :chain [[:svf {:cutoff 900 :res 0.3}] [:adsr {:attack 0.002 :release 0.05}]]}
+                       ;; Keyboard while the pattern plays (both allocate the
+                       ;; same voice), then stop: gates close and the voices
+                       ;; go back to the keyboard.
+                       [[:play pat 0] [:render 9000] [:on 72 0.7] [:render 9000] [:render 9000]
+                        [:off 72] [:render 4000] [:stop] [:render 4800] [:on 60 1.0] [:render 4800]]
+                       {:pattern pat})]
+      (check "pattern exported" (:pattern? (:x r)))
+      ;; Swing 0.2 makes even steps 1.2 units long and odd ones 0.8, so
+      ;; step 5 spans beats 1.3..1.5 and step 1 0.3..0.5. Starting the host
+      ;; inside step 5 plays it first, quieter (its locks) than step 0.
+      (let [dir (str "target/export/test-pattern")
+            plugin (str dir "/build/test_pattern.clap")
+            run (fn [beat]
+                  (spit (str dir "/locate.txt") (str "transport 150 " beat "\nrender 2000\n"))
+                  (cpp/jsynth.run_command (str "'" host "' '" plugin "' '" dir "/locate.txt' '" dir "/locate.f32' > /dev/null 2>&1"))
+                  (cpp/jsynth.export_test.read_f32 (str dir "/locate.f32"))
+                  (cpp/jsynth.export_test.peak_at 200 1800))
+            at0 (run 0) at5 (run 1.32) at1 (run 0.32) at6 (run 1.5) at4 (run 1.28)]
+        (check (str "transport start at step 5 plays the locked step (peak " at5 " vs " at0 ")")
+               (< at5 (* 0.6 at0)))
+        (check (str "transport start on step 1 plays track 1: " at1) (> at1 0.01))
+        (check (str "transport start on a rest (step 6) is silent: " at6) (< at6 1e-4))
+        (check (str "beat 1.28 is still the swung step 4 (track 1 plays): " at4) (> at4 0.01))))
     ;; Struck physical model and drums.
     (roundtrip host "struck"
                {:voices 3 :voice [:string {}] :chain [[:adsr {:release 1}]]}
@@ -164,14 +203,19 @@
       (check "sample embedded" (= ["exp-tone"] (:samples (:x r)))))
     ;; clap-validator (free-audio), when installed: CLAP_VALIDATOR=path or
     ;; on PATH. It found a granular crash and state bugs (docs/findings.md).
+    ;; Every exported plugin: param fuzzing found a NaN (osc above Nyquist)
+    ;; that only some patches reach.
     (let [v (str "${CLAP_VALIDATOR:-clap-validator}")
-          dir "target/export/test-grains"
           rc (cpp/jsynth.run_command (str "command -v " v " > /dev/null"))]
       (if (= 0 rc)
-        (let [rc (cpp/jsynth.run_command (str v " validate --only-failed " dir "/build/test_grains.clap > "
-                                               dir "/validator.log 2>&1"))]
-          (check (str "clap-validator passes (see " dir "/validator.log)") (= 0 rc))
-          (println "clap-validator:" (last (str/split-lines (slurp (str dir "/validator.log"))))))
+        (doseq [t ["acid" "poly" "split" "pattern" "struck" "grains"]]
+          (let [dir (str "target/export/test-" t)
+                ;; It refuses to reuse its fuzz scratch files.
+                _ (cpp/jsynth.run_command "rm -rf \"${XDG_RUNTIME_DIR:-/tmp}/clap-validator\"")
+                rc (cpp/jsynth.run_command (str v " validate --only-failed " dir "/build/test_" t ".clap > "
+                                                 dir "/validator.log 2>&1"))]
+            (check (str "clap-validator passes " t " (see " dir "/validator.log)") (= 0 rc))
+            (println "clap-validator" t ":" (last (str/split-lines (slurp (str dir "/validator.log")))))))
         (println "clap-validator not found; skipped")))
     ;; Bad patches don't export.
     (check "invalid patch rejected" (error-of #(export/clap! {:voice [:nope {}]} "target/export/bad"))))

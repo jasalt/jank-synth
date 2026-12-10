@@ -6,12 +6,17 @@
 //   off KEY            note off
 //   param ID VALUE     set CLAP param
 //   midi B0 B1 B2      raw MIDI message (decimal bytes)
+//   transport BPM BEAT start the host transport at song position BEAT
+//                      (it then advances with each render)
+//   transport stop     stop it
 // Writes the left channel as raw 32-bit floats. Prints the plugin's id and
 // param list to stdout.
 #include <clap/clap.h>
 
 #include <dlfcn.h>
 #include <cstdio>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -79,6 +84,8 @@ int main(int argc, char **argv)
   clap_output_events_t const outev = { nullptr, out_push };
   std::string line;
   long long total = 0;
+  bool playing = false;
+  double tempo = 120.0, beat = 0.0;
   while(std::getline(script, line))
   {
     std::istringstream ls(line);
@@ -119,10 +126,28 @@ int main(int argc, char **argv)
       params_ev.push_back(e);
       pending.push_back(&params_ev.back().header);
     }
+    else if(cmd == "transport")
+    {
+      std::string a;
+      ls >> a;
+      if(a == "stop") playing = false;
+      else
+      {
+        tempo = std::atof(a.c_str());
+        ls >> beat;
+        playing = true;
+      }
+    }
     else if(cmd == "render")
     {
       uint32_t n = 0;
       ls >> n;
+      clap_event_transport_t tr{};
+      tr.header = { sizeof tr, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_TRANSPORT, 0 };
+      tr.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE
+                 | (playing ? CLAP_TRANSPORT_IS_PLAYING : 0);
+      tr.tempo = tempo;
+      tr.song_pos_beats = clap_beattime(std::llround(beat * double(CLAP_BEATTIME_FACTOR)));
       std::vector<float> l(n), r(n);
       float *chans[2] = { l.data(), r.data() };
       clap_audio_buffer_t ob{};
@@ -135,7 +160,9 @@ int main(int argc, char **argv)
       pr.audio_outputs_count = 1;
       pr.in_events = &in;
       pr.out_events = &outev;
+      pr.transport = &tr;
       pl->process(pl, &pr);
+      if(playing) beat += double(n) / sr * tempo / 60.0;
       pending.clear();
       out.write(reinterpret_cast<char const *>(l.data()), std::streamsize(n * sizeof(float)));
       total += n;

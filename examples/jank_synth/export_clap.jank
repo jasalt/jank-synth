@@ -6,6 +6,8 @@
 
    Copy the .clap into ~/.clap to use it in a host (Bitwig, Reaper, ...).
    WAVs in samples/ are loaded first, so sample-based presets embed them.
+   A preset's :pattern is exported too: it plays while the host transport
+   runs, at the host tempo.
 
    With CLAP_WRAPPER_ROOT and VST3_SDK_ROOT set (checkouts of
    free-audio/clap-wrapper and steinbergmedia/vst3sdk v3.8.0_build_66), a
@@ -24,10 +26,12 @@
                (str/join " " (presets/list-presets)))
       (let [_ (e/set-sample-rate! 48000)
             _ (samples/load-dir!)
-            x (export/clap! (presets/load-preset preset) (str "target/export/" preset)
-                            {:name (or nm preset)})]
+            {:keys [patch pattern]} (presets/load-full preset)
+            x (export/clap! patch (str "target/export/" preset)
+                            (cond-> {:name (or nm preset)} pattern (assoc :pattern pattern)))]
         (println "wrote" (:dir x) "with" (count (:params x)) "params"
-                 (if (seq (:samples x)) (str "and samples " (:samples x)) ""))
+                 (if (seq (:samples x)) (str "and samples " (:samples x)) "")
+                 (if (:pattern? x) "and its pattern (plays with the host transport)" ""))
         (println "building (DaisySP from source, about a minute)...")
         (let [w (cpp/getenv "CLAP_WRAPPER_ROOT")
               sdk (cpp/getenv "VST3_SDK_ROOT")

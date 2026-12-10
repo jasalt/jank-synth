@@ -46,9 +46,18 @@ namespace
     long long clock{ 0 };
     float counter{ 0 };
     float buf[jsynth::max_block]{};
+    // Exported pattern (info::has_pattern): plays while the host transport
+    // runs. pv is params plus what the sequencer overrides (its voices'
+    // note slots, locked params), so knobs and keyboard voices stay intact.
+    jsynth::sequencer seq;
+    float pv[jsynth::max_params]{};
+    double sr{ 48000.0 };
+    bool was_playing{ false };
+    double next_beats{ 0 }; // where the transport should be next block
 
     plugin()
     {
+      info::load_pattern(seq);
       for(int i = 0; i < info::param_count; ++i)
       {
         params[info::params[i].slot] = info::params[i].def;
@@ -154,9 +163,20 @@ namespace
     {
       for(uint32_t off = 0; off < n;)
       {
-        int const m = int(std::min<uint32_t>(jsynth::max_block, n - off));
-        if(p) p->process(params, buf, m);
+        int m = int(std::min<uint32_t>(jsynth::max_block, n - off));
+        float const *in = params;
+        if(info::has_pattern)
+        {
+          // As engine.hpp render(): split at sequencer events.
+          seq.begin(float(sr));
+          m = seq.until_event(m, float(sr));
+          std::copy(params, params + jsynth::max_params, pv);
+          seq.apply(pv, [this](int sl) { return params[sl]; });
+          in = pv;
+        }
+        if(p) p->process(in, buf, m);
         else std::fill(buf, buf + m, 0.0f);
+        if(info::has_pattern) seq.advance(m);
         for(int i = 0; i < m; ++i)
         {
           float const x = info::gain * buf[i]; // as engine.hpp render()
@@ -174,9 +194,32 @@ namespace
           params[info::params[i].slot] = shown[i].load(std::memory_order_relaxed);
     }
 
+    // Follow the host transport: run while it plays, take its tempo, and
+    // jump when it starts or its position jumps (loops, seeks).
+    void follow(clap_event_transport_t const *t, uint32_t frames)
+    {
+      bool const playing = t && (t->flags & CLAP_TRANSPORT_IS_PLAYING);
+      if(t && (t->flags & CLAP_TRANSPORT_HAS_TEMPO) && t->tempo > 0.0)
+        seq.bpm.store(float(t->tempo), std::memory_order_relaxed);
+      if(!playing)
+      {
+        seq.playing.store(false, std::memory_order_relaxed);
+        was_playing = false;
+        return;
+      }
+      double const beats = (t->flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE)
+                             ? double(t->song_pos_beats) / double(CLAP_BEATTIME_FACTOR)
+                             : (was_playing ? next_beats : 0.0);
+      seq.playing.store(true, std::memory_order_relaxed);
+      if(!was_playing || std::fabs(beats - next_beats) > 0.01) seq.locate(beats, float(sr));
+      was_playing = true;
+      next_beats = beats + double(frames) / sr * double(seq.bpm.load(std::memory_order_relaxed)) / 60.0;
+    }
+
     clap_process_status process(clap_process_t const *pr)
     {
       take_shown();
+      if(info::has_pattern) follow(pr->transport, pr->frames_count);
       if(pr->audio_outputs_count < 1) return CLAP_PROCESS_ERROR;
       auto const &out = pr->audio_outputs[0];
       float *l = out.data32 ? out.data32[0] : nullptr;
@@ -363,6 +406,7 @@ namespace
     jsynth::patch *p = jsynth::make_patch(info::patch_name);
     if(!p) return false;
     p->init(float(sr));
+    self(c)->sr = sr;
     self(c)->take_shown();
     // A zero-length render arms note detection (last_note_), so the first
     // note triggers like every later one.

@@ -104,17 +104,27 @@
       (when dup (fail (str "two tracks play voice " dup) {:voice dup}))
       {:bpm bpm :steps steps :per-beat per-beat :gate gate :swing swing :tracks ts :locks locks})))
 
-(defn- write-locks!
-  "Point the engine's locks at the slots of layout lo (they move when a
-   recompile switches banks). Values are clamped to the param's range."
+(defn lock-slots
+  "Locks resolved against layout lo: {step [[slot value] ...]}, values
+   clamped to the param's range, locks on params lo lacks dropped."
   [locks lo]
   (let [by-id (into {} (map (fn [n] [(:id n) n]) (:nodes lo)))]
+    (into {} (for [[s ls] locks
+                   :let [r (vec (for [[[id k] v] (sort ls)
+                                      :let [slot (get-in lo [:slots [id k]])
+                                            spec (get-in (nodes/node (:type (get by-id id))) [:params k])]
+                                      :when slot]
+                                  [slot (min (:max spec) (max (:min spec) v))]))]
+                   :when (seq r)]
+               [s r]))))
+
+(defn- write-locks!
+  "Point the engine's locks at the slots of layout lo (they move when a
+   recompile switches banks)."
+  [locks lo]
+  (let [r (lock-slots locks lo)]
     (dotimes [s max-steps]
-      (let [ls (vec (for [[[id k] v] (sort (get locks s))
-                          :let [slot (get-in lo [:slots [id k]])
-                                spec (get-in (nodes/node (:type (get by-id id))) [:params k])]
-                          :when slot]
-                      [slot (min (:max spec) (max (:min spec) v))]))]
+      (let [ls (get r s)]
         (dotimes [j max-locks]
           (let [[slot v] (get ls j)]
             (e/seq-set-lock! s j (or slot -1) (or v 0))))))))
