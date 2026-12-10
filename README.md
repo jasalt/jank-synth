@@ -258,6 +258,12 @@ lengthens even steps and shortens odd ones by that fraction, so
 off-beats land late; 1/3 gives a triplet shuffle. The editor has a
 **Swing %** box. See the `jank-synth.seq` docstring for every key.
 
+Saving a preset from the editor also saves the grid, if any cell is on,
+as a `:pattern` key in the file. Loading such a preset restores the grid
+(`drums` has one). From code: `(presets/save-preset! name patch pattern)`
+and `(presets/load-full name)` → `{:patch .. :pattern ..}`.
+`load-preset` returns the patch alone.
+
 ## MIDI input
 
 The editor opens an ALSA sequencer client called `jank-synth` and connects

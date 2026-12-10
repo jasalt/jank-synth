@@ -89,7 +89,8 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 - [x] step sequencer driven by the sample clock (engine.hpp `sequencer`,
       `jank-synth.seq`, editor grid; test checks onsets to the sample)
 - [x] sequencer swing (engine step lengths alternate; editor Swing %)
-- [ ] sequencer: per-step params (p-locks), save patterns with presets
+- [x] save patterns with presets (`:pattern` key; editor saves/restores the grid)
+- [ ] sequencer: per-step params (p-locks)
 - [x] MIDI input (ALSA sequencer client in libjanksynth, `jank-synth.midi`
       pump!/learn!, editor pumps per tick; tested with injected events.
       Untested against a real device: the sandbox has no /dev/snd/seq)

@@ -4,4 +4,8 @@
          [:hihat {:level 0.3}]]
  :chain [[:adsr {:attack 0.0005 :decay 0.001 :sustain 1 :release 2}]]
  :fx [[:crush {:downsample 0.1 :crush 0.2}]
-      [:limiter {}]]}
+      [:limiter {}]]
+ :pattern {:bpm 120
+           :swing 0.1
+           :tracks [{:notes [36 nil nil nil 36 nil nil nil 36 nil nil nil 36 nil nil nil] :voice 0}
+                    {:notes [nil nil 48 nil nil nil 48 nil nil nil 48 nil nil nil 48 48] :voice 1}]}}
