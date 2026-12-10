@@ -192,3 +192,17 @@ Live params are shared by all voices: one slider moves every voice's filter.
 - The param array grew from 256 to 512 floats: 64 for note state, two banks
   of 224. All 512 are copied out of the atomics once per block, which is
   well under a microsecond.
+
+## M3: more DaisySP blocks
+
+Fourteen new catalogue entries took only data, plus two codegen features:
+`:state` (extra members, e.g. a per-voice previous-gate flag for striking
+physical models on the gate's rising edge) and `:prelude` for fx nodes.
+
+**DaisySP leaves members uninitialised.** `StringVoice` has an empty
+constructor and `Init()` never sets `trig_`, so a freshly built patch could
+start with `trig_ = true` and pluck a string at 0 Hz before any note
+(peak 0.15). `register_type` now builds patches with `new T()` (value
+initialisation). Generated patch structs declare no constructor, so that
+zeroes the whole object before member constructors run. The struck-source
+test (silent before a note, sounds on it, decays after) caught it.

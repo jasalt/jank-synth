@@ -74,8 +74,9 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 - [x] `:fx` section run once on the voice sum; limiter on the sum
 - [x] editor: voices spin box, section headings, chain ⇄ fx button
 - [ ] graphs (mixers, parallel paths, modulation routing)
-- [ ] more DaisySP blocks: drums, physical modelling, chorus/flanger/phaser,
-      wavefolder
+- [x] more DaisySP blocks: fm, string, modal, kick, snare, hihat; chorus,
+      flanger, phaser, tremolo, wavefolder, bitcrusher
+- [ ] resonator / Karplus-Strong as processors (excited by the chain input)
 - [ ] step sequencer driven by the sample clock
 - [ ] MIDI input
 - [ ] granular player on a loaded WAV

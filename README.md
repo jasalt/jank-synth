@@ -135,16 +135,38 @@ on the summed output and must come last: at the end of `:fx`, or of
 when all are busy the oldest note is stolen. `(synth/catalogue)` lists the
 nodes:
 
-| Node | Role | Params |
-|---|---|---|
-| `:osc` | source | `:shape` saw/square/triangle/sine, `:detune` semitones, `:level`, `:pw` |
-| `:noise` | source | `:level` |
-| `:svf` | process | `:mode` low/high/band/notch/peak, `:cutoff`, `:res`, `:drive` |
-| `:ladder` | process | `:mode` lp24/lp12/bp24/hp24, `:cutoff`, `:res`, `:drive` |
-| `:adsr` | process | `:attack`, `:decay`, `:sustain`, `:release`; gates on note on/off, scales by velocity |
-| `:overdrive` | process | `:drive` |
-| `:delay` | process | `:time` (≤ 2 s), `:feedback`, `:mix` |
-| `:limiter` | post | `:gain`; must be last, runs on the sum |
+Sources (`:voice`):
+
+| Node | Params |
+|---|---|
+| `:osc` | `:shape` saw/square/triangle/sine, `:detune` semitones, `:level`, `:pw` |
+| `:noise` | `:level` |
+| `:fm` | two-operator FM: `:ratio`, `:index`, `:detune`, `:level` |
+| `:string` | plucked string model: `:structure`, `:brightness`, `:damping`, `:level` |
+| `:modal` | struck bar/bell model: `:structure`, `:brightness`, `:damping`, `:level` |
+| `:kick`, `:snare`, `:hihat` | drums at their own `:freq` (not the note); `:decay`, `:tone`/`:snappy`/`:noise`, `:level` |
+
+String, modal and drums are struck on each note and decay by themselves; an
+`:adsr` with long release lets them ring.
+
+Processors (`:chain` or `:fx`):
+
+| Node | Params |
+|---|---|
+| `:svf` | `:mode` low/high/band/notch/peak, `:cutoff`, `:res`, `:drive` |
+| `:ladder` | `:mode` lp24/lp12/bp24/hp24, `:cutoff`, `:res`, `:drive` |
+| `:adsr` | `:attack`, `:decay`, `:sustain`, `:release`; follows note on/off, scales by velocity. `:chain` only |
+| `:overdrive` | `:drive` |
+| `:fold` | wavefolder: `:gain`, `:offset` |
+| `:crush` | bitcrusher: `:downsample`, `:crush` |
+| `:delay` | `:time` (≤ 2 s), `:feedback`, `:mix` |
+| `:chorus`, `:flanger` | `:rate`, `:depth`, `:delay`, `:feedback` |
+| `:phaser` | `:rate`, `:depth`, `:freq`, `:feedback` |
+| `:tremolo` | `:shape` sine/triangle/square, `:rate`, `:depth` |
+| `:limiter` | `:gain`; must be last, runs on the sum |
+
+Presets in `patches/`: `init`, `acid`, `supersaw`, `wind`, `pluck`,
+`bells`, `drums`, `fold`.
 
 Patches are checked before any C++ is generated. Errors are `ex-info` with
 the `:path` of the bad node, e.g. `[:chain 0]`, and the allowed range or

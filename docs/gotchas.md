@@ -71,6 +71,13 @@ worked in the patch-compiler test but failed in the editor test with
 `struct …_ctx{jank::runtime::object_ref slots;`. Name such locals
 something else (`slot-map`).
 
+### DaisySP objects need value initialisation
+
+Several DaisySP classes have `Foo() {}` constructors and an `Init()` that
+doesn't set every member. `new T` leaves those as garbage; `new T()` on a
+struct without a user-declared constructor zeroes it first. Generated
+patches are created with `new T()` (`patch.hpp`).
+
 ### A namespace using `jank-qt.native/with` must include its header
 
 `(n/with [c QComboBox id] …)` expands to `cpp/jqt.as.…` calls. Without
