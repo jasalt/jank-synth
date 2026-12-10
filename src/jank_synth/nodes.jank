@@ -25,6 +25,8 @@
      :tick    C++ per sample; reads/writes float x. {m} = member. Any param
               is also available by name, e.g. {feedback}.
      :post    for :post nodes: C++ per block over out[0..n).
+     :prelude C++ per block after the params, before the sample loop.
+     :state   extra C++ member declarations, e.g. bool {m}_gate{false};
 
    Template placeholders: {m} member, {v} value, {sr} sample rate,
    {pitch} note pitch in Hz, {gate} bool gate, {trig} bool retrigger this
@@ -60,6 +62,106 @@
     :params {:level {:kind :live :default 0.5 :min 0 :max 1}}
     :block {:level "{m}.SetAmp({v});"}
     :tick "x = {m}.Process();"}
+
+   :fm
+   {:doc "Two-operator FM: a sine modulating a sine at :ratio times the pitch"
+    :role :source
+    :class "daisysp::Fm2"
+    :init "{m}.Init({sr});"
+    :params {:ratio {:kind :live :default 2 :min 0.25 :max 16}
+             :index {:kind :live :default 1 :min 0 :max 8}
+             :detune {:kind :live :default 0 :min -48 :max 48 :unit "st"}
+             :level {:kind :live :default 0.8 :min 0 :max 1}}
+    :block {:detune "{m}.SetFrequency({pitch} * powf(2.0f, {v} / 12.0f));"
+            :ratio "{m}.SetRatio({v});"
+            :index "{m}.SetIndex({v});"}
+    :tick "x = {m}.Process() * {level};"}
+
+   :string
+   {:doc "Plucked/bowed string (physical model), struck on each note; gate sustains"
+    :role :source
+    :class "daisysp::StringVoice"
+    :init "{m}.Init({sr});"
+    :params {:structure {:kind :live :default 0.3 :min 0 :max 1}
+             :brightness {:kind :live :default 0.5 :min 0 :max 1}
+             :damping {:kind :live :default 0.5 :min 0 :max 1}
+             :level {:kind :live :default 0.8 :min 0 :max 1}}
+    :block {:structure "{m}.SetStructure({v});"
+            :brightness "{m}.SetBrightness({v});"
+            :damping "{m}.SetDamping({v});"}
+    :prelude "{m}.SetFreq({pitch}); {m}.SetAccent({vel}); bool {m}_hit = {trig} || ({gate} && !{m}_gate); {m}_gate = {gate};"
+    :tick "x = {m}.Process({m}_hit) * {level}; {m}_hit = false;"
+    :state "bool {m}_gate{false};"}
+
+   :modal
+   {:doc "Modal resonator (struck bar, bell), struck on each note"
+    :role :source
+    :class "daisysp::ModalVoice"
+    :init "{m}.Init({sr});"
+    :params {:structure {:kind :live :default 0.4 :min 0 :max 1}
+             :brightness {:kind :live :default 0.5 :min 0 :max 1}
+             :damping {:kind :live :default 0.5 :min 0 :max 1}
+             :level {:kind :live :default 0.8 :min 0 :max 1}}
+    :block {:structure "{m}.SetStructure({v});"
+            :brightness "{m}.SetBrightness({v});"
+            :damping "{m}.SetDamping({v});"}
+    :prelude "{m}.SetFreq({pitch}); {m}.SetAccent({vel}); bool {m}_hit = {trig} || ({gate} && !{m}_gate); {m}_gate = {gate};"
+    :tick "x = {m}.Process({m}_hit) * {level}; {m}_hit = false;"
+    :state "bool {m}_gate{false};"}
+
+   :kick
+   {:doc "808-style bass drum, struck on each note (:freq, not the note pitch)"
+    :role :source
+    :class "daisysp::AnalogBassDrum"
+    :init "{m}.Init({sr});"
+    :params {:freq {:kind :live :default 55 :min 20 :max 200 :unit "Hz"}
+             :tone {:kind :live :default 0.5 :min 0 :max 1}
+             :decay {:kind :live :default 0.5 :min 0 :max 1}
+             :punch {:kind :live :default 0.5 :min 0 :max 1}
+             :level {:kind :live :default 0.9 :min 0 :max 1}}
+    :block {:freq "{m}.SetFreq({v});"
+            :tone "{m}.SetTone({v});"
+            :decay "{m}.SetDecay({v});"
+            :punch "{m}.SetAttackFmAmount({v}); {m}.SetSelfFmAmount({v} * 0.5f);"}
+    :prelude "{m}.SetAccent({vel}); bool {m}_hit = {trig} || ({gate} && !{m}_gate); {m}_gate = {gate};"
+    :tick "x = {m}.Process({m}_hit) * {level}; {m}_hit = false;"
+    :state "bool {m}_gate{false};"}
+
+   :snare
+   {:doc "Synthetic snare drum, struck on each note"
+    :role :source
+    :class "daisysp::SyntheticSnareDrum"
+    :init "{m}.Init({sr});"
+    :params {:freq {:kind :live :default 200 :min 60 :max 600 :unit "Hz"}
+             :decay {:kind :live :default 0.5 :min 0 :max 1}
+             :snappy {:kind :live :default 0.6 :min 0 :max 1}
+             :fm {:kind :live :default 0.2 :min 0 :max 1}
+             :level {:kind :live :default 0.9 :min 0 :max 1}}
+    :block {:freq "{m}.SetFreq({v});"
+            :decay "{m}.SetDecay({v});"
+            :snappy "{m}.SetSnappy({v});"
+            :fm "{m}.SetFmAmount({v});"}
+    :prelude "{m}.SetAccent({vel}); bool {m}_hit = {trig} || ({gate} && !{m}_gate); {m}_gate = {gate};"
+    :tick "x = {m}.Process({m}_hit) * {level}; {m}_hit = false;"
+    :state "bool {m}_gate{false};"}
+
+   :hihat
+   {:doc "808-style hi-hat, struck on each note"
+    :role :source
+    :class "daisysp::HiHat<>"
+    :init "{m}.Init({sr});"
+    :params {:freq {:kind :live :default 3000 :min 500 :max 10000 :unit "Hz"}
+             :tone {:kind :live :default 0.5 :min 0 :max 1}
+             :decay {:kind :live :default 0.3 :min 0 :max 1}
+             :noise {:kind :live :default 0.8 :min 0 :max 1}
+             :level {:kind :live :default 0.7 :min 0 :max 1}}
+    :block {:freq "{m}.SetFreq({v});"
+            :tone "{m}.SetTone({v});"
+            :decay "{m}.SetDecay({v});"
+            :noise "{m}.SetNoisiness({v});"}
+    :prelude "{m}.SetAccent({vel}); bool {m}_hit = {trig} || ({gate} && !{m}_gate); {m}_gate = {gate};"
+    :tick "x = {m}.Process({m}_hit) * {level}; {m}_hit = false;"
+    :state "bool {m}_gate{false};"}
 
    :svf
    {:doc "State-variable filter (2-pole)"
@@ -132,6 +234,89 @@
              :mix {:kind :live :default 0.3 :min 0 :max 1}}
     :block {:time "{m}.SetDelay(fminf({v} * {sr}, 95999.0f));"}
     :tick "{ float d = {m}.Read(); {m}.Write(x + d * {feedback}); x = x * (1.0f - {mix}) + d * {mix}; }"}
+
+   :chorus
+   {:doc "Chorus (modulated short delay, 50/50 mix)"
+    :role :process
+    :class "daisysp::ChorusEngine"
+    :init "{m}.Init({sr});"
+    :params {:rate {:kind :live :default 0.3 :min 0.01 :max 10 :unit "Hz"}
+             :depth {:kind :live :default 0.6 :min 0 :max 1}
+             :delay {:kind :live :default 0.5 :min 0 :max 1}
+             :feedback {:kind :live :default 0.2 :min 0 :max 0.95}}
+    :block {:rate "{m}.SetLfoFreq({v});"
+            :depth "{m}.SetLfoDepth({v});"
+            :delay "{m}.SetDelay({v});"
+            :feedback "{m}.SetFeedback({v});"}
+    :tick "x = {m}.Process(x);"}
+
+   :flanger
+   {:doc "Flanger (50/50 mix)"
+    :role :process
+    :class "daisysp::Flanger"
+    :init "{m}.Init({sr});"
+    :params {:rate {:kind :live :default 0.2 :min 0.01 :max 10 :unit "Hz"}
+             :depth {:kind :live :default 0.7 :min 0 :max 1}
+             :delay {:kind :live :default 0.5 :min 0 :max 1}
+             :feedback {:kind :live :default 0.5 :min 0 :max 0.95}}
+    :block {:rate "{m}.SetLfoFreq({v});"
+            :depth "{m}.SetLfoDepth({v});"
+            :delay "{m}.SetDelay({v});"
+            :feedback "{m}.SetFeedback({v});"}
+    :tick "x = {m}.Process(x);"}
+
+   :phaser
+   {:doc "Phaser (4 all-pass stages, 50/50 mix)"
+    :role :process
+    :class "daisysp::PhaserEngine"
+    :init "{m}.Init({sr});"
+    :params {:rate {:kind :live :default 0.3 :min 0.01 :max 10 :unit "Hz"}
+             :depth {:kind :live :default 0.8 :min 0 :max 1}
+             :freq {:kind :live :default 800 :min 50 :max 5000 :unit "Hz"}
+             :feedback {:kind :live :default 0.3 :min 0 :max 0.95}}
+    :block {:rate "{m}.SetLfoFreq({v});"
+            :depth "{m}.SetLfoDepth({v});"
+            :freq "{m}.SetFreq({v});"
+            :feedback "{m}.SetFeedback({v});"}
+    :tick "x = {m}.Process(x);"}
+
+   :tremolo
+   {:doc "Tremolo (amplitude LFO)"
+    :role :process
+    :class "daisysp::Tremolo"
+    :init "{m}.Init({sr});"
+    :params {:shape {:kind :static :default :sine
+                     :values {:sine "daisysp::Oscillator::WAVE_SIN"
+                              :triangle "daisysp::Oscillator::WAVE_TRI"
+                              :square "daisysp::Oscillator::WAVE_SQUARE"}}
+             :rate {:kind :live :default 5 :min 0.1 :max 20 :unit "Hz"}
+             :depth {:kind :live :default 0.5 :min 0 :max 1}}
+    :block {:shape "{m}.SetWaveform({v});"
+            :rate "{m}.SetFreq({v});"
+            :depth "{m}.SetDepth({v});"}
+    :tick "x = {m}.Process(x);"}
+
+   :fold
+   {:doc "Wavefolder: gain into a fold-back shaper"
+    :role :process
+    :class "daisysp::Wavefolder"
+    :init "{m}.Init();"
+    :params {:gain {:kind :live :default 2 :min 1 :max 20}
+             :offset {:kind :live :default 0 :min -1 :max 1}}
+    :block {:gain "{m}.SetGain({v});"
+            :offset "{m}.SetOffset({v});"}
+    :tick "x = {m}.Process(x);"}
+
+   :crush
+   {:doc "Bitcrusher and sample-rate reducer"
+    :role :process
+    :class "daisysp::Decimator"
+    :init "{m}.Init();"
+    :params {:downsample {:kind :live :default 0.3 :min 0 :max 1}
+             :crush {:kind :live :default 0.3 :min 0 :max 1}}
+    :block {:downsample "{m}.SetDownsampleFactor({v});"
+            :crush "{m}.SetBitcrushFactor({v});"}
+    :tick "x = {m}.Process(x);"}
 
    :limiter
    {:doc "Output limiter (per block); keep last"
