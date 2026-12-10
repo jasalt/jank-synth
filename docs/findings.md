@@ -206,3 +206,20 @@ start with `trig_ = true` and pluck a string at 0 Hz before any note
 initialisation). Generated patch structs declare no constructor, so that
 zeroes the whole object before member constructors run. The struck-source
 test (silent before a note, sounds on it, decays after) caught it.
+
+## M3: step sequencer
+
+The sequencer lives in the engine, not in jank: a jank timer at 33 ms
+would jitter by a block or more, and GC or a compile could delay it
+further. The pattern is a grid of atomics (8 tracks × 64 steps) that
+jank writes; playback state is audio-thread only. `render` splits each
+block at sequencer events (step start, gate end), so a note starts on its
+exact sample: the test finds onsets at 0, 12000 and 18000 within the
+attack time. Tempo keeps the fractional remainder of each step, so it
+doesn't drift.
+
+Each track owns one voice and overwrites that voice's note slots in the
+per-block param snapshot, so the generated patch can't tell sequenced
+notes from played ones and needed no change. The track's note counter is
+offset by 10⁶ so it never equals a counter the keyboard wrote, which would
+hide a retrigger.

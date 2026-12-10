@@ -13,12 +13,12 @@ for jank.
 [Screencast_20261210_001618.webm](https://github.com/user-attachments/assets/9caf0b98-aec0-49f5-a76c-456b8e0e3931)
 
 
-**Status: prototype (milestones M0–M2 and polyphony from M3 of
+**Status: prototype (milestones M0–M2 and part of M3 of
 [PLAN.md](PLAN.md)).** Patches are jank data compiled to C++ at runtime. A
-patch editor, polyphony, presets, undo and a computer-keyboard piano work and
-are tested headless. Tested on Fedora 44 with PipeWire. Graphs (not just
-chains), more DaisySP blocks, MIDI input and plugin export are next. See
-[TODO.md](TODO.md).
+patch editor, polyphony, 20 DaisySP node types, a step sequencer, presets,
+undo and a computer-keyboard piano work and are tested headless. Tested on
+Fedora 44 with PipeWire. Graphs (not just chains), MIDI input and plugin
+export are next. See [TODO.md](TODO.md).
 
 ## Requirements
 
@@ -82,6 +82,9 @@ prints `driver: :portaudio` when audio goes to your sound card; `driver:
   single undo step.
 - **C++** shows the generated source. Invalid edits (a limiter before a
   filter, say) show an error and leave the old patch playing.
+- The **step grid** has four rows of 16 steps; row *i* plays voice *i*, at
+  the MIDI note in its box. Click cells, then **Play**. Set **Voices** to 4
+  or more so every row has a voice (try the `drums` or `pluck` preset).
 
 ### Live-edit it from your editor
 
@@ -174,6 +177,27 @@ values. Changing only numeric params writes atomics. Changing structure
 compiles a new struct; code for a structure seen before is reused. The first
 compile in a process parses the DaisySP headers (~1 s); later ones take
 12–15 ms.
+
+## Sequencer
+
+`jank-synth.seq` plays patterns on the audio thread, timed by the sample
+clock: steps start on their exact sample however busy jank or the GUI is.
+A pattern is data:
+
+```clojure
+(require '[jank-synth.seq :as seq])
+(synth/load-patch! (presets/load-preset "drums"))
+(seq/play! {:bpm 124 :steps 16 :gate 0.3
+            :tracks [{:voice 0 :notes "X...x...X...x..." :note 36}
+                     {:voice 1 :notes [nil nil 60 nil nil nil [64 1.0] nil]}]})
+(seq/stop!)
+```
+
+Up to 8 tracks and 64 steps. Each track plays one patch voice: while
+playing, the sequencer writes that voice's note slots each block, so
+patches need no changes to be sequenced. Calling `play!` again with an
+edited pattern takes effect from the next step. See the `jank-synth.seq`
+docstring for every key.
 
 ## The M0 spike
 
@@ -317,9 +341,9 @@ multi-line forms fail there.
 ```
 examples/jank_synth/  editor, spike, demo, soak, recompile_bench, dev_*
 native/jank_synth/    engine.hpp, patch.hpp, registry.cpp
-src/jank_synth/       engine, nodes, compile, core, presets, ui
+src/jank_synth/       engine, nodes, compile, core, presets, seq, ui
 patches/              EDN presets
-test/jank_synth/      engine, spike, compile, presets, editor tests
+test/jank_synth/      engine, spike, compile, presets, editor, seq tests
 docs/                 findings.md (measurements), gotchas.md (pitfalls)
 vendor/DaisySP        submodule
 scripts/env.sh        compiler flags; builds target/*.so
