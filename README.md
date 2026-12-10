@@ -329,6 +329,11 @@ build machine: Flatpak Bitwig, other distros. The CLAP needs glibc 2.32 and
 libstdc++ from GCC 11 or newer; the VST3 needs glibc 2.34
 (`docs/gotchas.md`).
 
+Exported plugins have no GUI of their own yet, so hosts show generic
+param sliders. The options for adding one (a native knob and meter
+window, Qt, or reusing the jank editor) are weighed in
+[docs/vst-ui.md](docs/vst-ui.md).
+
 A preset's step pattern (`:pattern`, with swing and parameter locks) is
 exported too, or pass `:pattern` to `export/clap!`. The plugin plays the
 pattern while the host transport runs: it uses the host tempo, starts at
@@ -508,7 +513,8 @@ src/jank_synth/       engine, nodes, compile, core, presets, samples, seq, midi,
 patches/              EDN presets
 samples/              WAVs loaded at editor start (granular player)
 test/jank_synth/      engine, spike, compile, presets, editor, edits, seq, midi, samples, export tests
-docs/                 findings.md (measurements), gotchas.md (pitfalls)
+docs/                 findings.md (measurements), gotchas.md (pitfalls),
+                      vst-ui.md (plugin GUI options)
 vendor/DaisySP        submodule
 vendor/clap           submodule (CLAP headers, MIT)
 scripts/env.sh        compiler flags; builds target/*.so

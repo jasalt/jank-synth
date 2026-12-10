@@ -117,5 +117,5 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
       wrapper's `clap.plugin-info-as-vst3` extension)
 - [ ] AU (macOS) via clap-wrapper
 - [x] export the step sequencer pattern (host transport: tempo, position, loops)
-- [ ] plugin GUI (none now; hosts show generic param sliders)
+- [ ] plugin GUI (none now; hosts show generic param sliders; options in docs/vst-ui.md)
 - [ ] try in a real host (Bitwig/Reaper): needs the user
