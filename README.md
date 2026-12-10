@@ -253,8 +253,10 @@ A pattern is data:
 Up to 8 tracks and 64 steps. Each track plays one patch voice: while
 playing, the sequencer writes that voice's note slots each block, so
 patches need no changes to be sequenced. Calling `play!` again with an
-edited pattern takes effect from the next step. See the `jank-synth.seq`
-docstring for every key.
+edited pattern takes effect from the next step. `:swing` (0 to 0.75)
+lengthens even steps and shortens odd ones by that fraction, so
+off-beats land late; 1/3 gives a triplet shuffle. The editor has a
+**Swing %** box. See the `jank-synth.seq` docstring for every key.
 
 ## MIDI input
 
