@@ -1,0 +1,95 @@
+(ns jank-synth.midi
+  "MIDI input. An ALSA sequencer client (\"jank-synth:in\") queues events
+   from a reader thread; `pump!` drains them on the calling thread and plays
+   notes through jank-synth.core, so voice allocation stays in one place.
+   The editor pumps from its 33 ms timer; other programs call `pump!` from
+   their own loop.
+
+     (midi/open!)          ; create the client, connect every source
+     (midi/sources)        ; [\"20:0 Keystation:Keystation MIDI 1\" ...]
+     (midi/learn! :svf :cutoff 74)  ; CC 74 drives the filter cutoff
+
+   Note on/off play notes (velocity / 127). Pitch bend and other CCs are
+   available to handlers via `on-event!`. CC mappings scale 0..127 onto the
+   param's range, log-scaled where the slider is."
+  (:require [clojure.string :as str]
+            [jank-synth.core :as synth]
+            [jank-synth.nodes :as nodes])
+  (:include "jank_synth/midi.hpp"))
+
+(def kinds {1 :note-on 2 :note-off 3 :cc 4 :pitch-bend 5 :program})
+
+;; {:cc {[channel-or-nil cc] [node-id param]} :handlers [f ...] :channel nil}
+;; :channel nil = omni.
+(defonce config (atom {:cc {} :handlers [] :channel nil}))
+
+(defn open!
+  "Create the ALSA client and connect every readable port. Returns the
+   number of connected sources. Throws if ALSA has no sequencer."
+  []
+  (when-not (cpp/jsynth.midi.open)
+    (throw (ex-info (str "MIDI: " (cpp/jsynth.midi.error)) {})))
+  (cpp/jsynth.midi.connect_all))
+
+(defn close! [] (cpp/jsynth.midi.close) nil)
+(defn open? [] (cpp/jsynth.midi.is_open))
+
+(defn sources
+  "Readable MIDI ports, as \"client:port name\" strings."
+  []
+  (vec (remove str/blank? (str/split-lines (str (cpp/jsynth.midi.sources))))))
+
+(defn inject!
+  "Queue an event as if it came from a device (tests, on-screen controls)."
+  [kind channel a b]
+  (let [k (first (for [[n kw] kinds :when (= kw kind)] n))]
+    (cpp/jsynth.midi.inject (cpp/cast cpp/int k) (cpp/cast cpp/int channel)
+                            (cpp/cast cpp/int a) (cpp/cast cpp/int b))))
+
+(defn learn!
+  "Map controller cc (on channel, or any channel) to a live param of node id."
+  ([id k cc] (learn! id k cc nil))
+  ([id k cc channel]
+   (swap! config assoc-in [:cc [channel cc]] [id k])))
+
+(defn forget! [cc] (swap! config update :cc #(into {} (remove (fn [[[_ c] _]] (= c cc)) %))))
+
+(defn on-event!
+  "Call (f event) for every event pumped, after the built-in handling.
+   Events are {:kind :channel :a :b}."
+  [f]
+  (swap! config update :handlers conj f))
+
+(defn- spec-of [id k]
+  (let [node (first (filter #(= id (:id %)) (get-in @synth/state [:layout :nodes])))]
+    (when node (get-in (nodes/node (:type node)) [:params k]))))
+
+(defn- handle! [{:keys [kind channel a b] :as ev}]
+  (let [{:keys [cc] want :channel} @config]
+    (when (or (nil? want) (= want channel))
+      (case kind
+        :note-on (synth/note-on! a (/ b 127.0))
+        :note-off (synth/note-off! a)
+        :cc (if-let [[id k] (or (get cc [channel a]) (get cc [nil a]))]
+              (when-let [spec (spec-of id k)]
+                (when (= :live (:kind spec))
+                  (synth/set! id k (nodes/<-unit spec (/ b 127.0)))))
+              ;; CC 123: all notes off.
+              (when (= a 123) (synth/note-off!)))
+        nil))
+    ev))
+
+(defn pump!
+  "Handle every queued event; returns how many. Call from one thread."
+  []
+  (loop [n 0]
+    (let [k (cpp/jsynth.midi.poll)]
+      (if (zero? k)
+        n
+        (let [ev {:kind (kinds k) :channel (cpp/jsynth.midi.last_channel)
+                  :a (cpp/jsynth.midi.last_a) :b (cpp/jsynth.midi.last_b)}]
+          (handle! ev)
+          (doseq [f (:handlers @config)] (f ev))
+          (recur (inc n)))))))
+
+(defn dropped [] (cpp/jsynth.midi.dropped))
