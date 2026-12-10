@@ -324,6 +324,11 @@ params are baked in. Samples the patch reads are embedded. Notes come in as
 CLAP or MIDI events, voices are allocated as in the editor, and the plugin
 state saves param values.
 
+The binaries are built to load in hosts with an older system than the
+build machine: Flatpak Bitwig, other distros. The CLAP needs glibc 2.32 and
+libstdc++ from GCC 11 or newer; the VST3 needs glibc 2.34
+(`docs/gotchas.md`).
+
 A preset's step pattern (`:pattern`, with swing and parameter locks) is
 exported too, or pass `:pattern` to `export/clap!`. The plugin plays the
 pattern while the host transport runs: it uses the host tempo, starts at

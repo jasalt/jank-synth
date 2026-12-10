@@ -273,3 +273,29 @@ A test calling `cpp/jsynth.run_command` passed under JIT, because another
 namespace had already included `jank_synth/patch.hpp`, but failed the
 AOT build with "Unable to find `run_command` within namespace `jsynth`".
 Each namespace must `(:include ...)` the headers of the C++ it calls.
+
+## Exported plugins must load with an older glibc than the build's
+
+The devenv toolchain (GCC 15, glibc 2.42) produced plugins that Bitwig's
+Flatpak refused to load: "version `GLIBC_ABI_GNU2_TLS' not found". The
+Flatpak runtime's glibc is older than the build machine's. Three things
+tied the binary to the build machine:
+
+- **TLS dialect.** GCC 15 defaults to `-mtls-dialect=gnu2`, and with that
+  any `thread_local` (`samples.cpp` has two) requires `GLIBC_ABI_GNU2_TLS`
+  from glibc 2.42. The exported CMakeLists sets
+  `add_compile_options(-mtls-dialect=gnu)` for every target, the wrapper
+  included.
+- **C23 scanf.** With glibc 2.38+ headers, `sscanf`/`strtol` bind to
+  `__isoc23_*`. The plugin's state parsing now uses `strtod`, and
+  `native/clap/glibc_compat.cpp` defines hidden `__isoc23_*` shims for the
+  VST3 SDK's calls.
+- **RUNPATH.** Nix's linker records `/nix/store` paths. They're removed
+  after the build with `patchelf --remove-rpath`; hosts supply libstdc++.
+  Static libstdc++ was tried and rejected because it pulls in the newest
+  glibc symbols (stat, arc4random, ...).
+
+Resulting floors: CLAP needs glibc 2.32 and GLIBCXX 3.4.29 (GCC 11). VST3
+needs glibc 2.34. `export_test` checks the CLAP for GNU2_TLS, RUNPATH and
+glibc ≤ 2.34. Because there's no RUNPATH, clap-validator runs with
+`LD_LIBRARY_PATH` pointing at the toolchain's libstdc++.
