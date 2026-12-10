@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -24,17 +26,9 @@ namespace jsynth
     }
     std::string err, names;
 
-    // DaisySP's GranularPlayer reads sample[idxSpeed + idxTransp] with one
-    // wrap: idxSpeed < size, idxTransp < grain length, so the index can
-    // reach size + grain. Pad every buffer with a cyclic tail as long as the
-    // longest grain (500 ms at 192 kHz) so no index reads past the end.
-    constexpr size_t pad = 96000;
     sample_ref finish(std::vector<float> v)
     {
       if(v.empty()) v.push_back(0.0f);
-      size_t const n = v.size();
-      v.resize(n + pad);
-      for(size_t i = n; i < n + pad; ++i) v[i] = v[(i - n) % n];
       return std::make_shared<std::vector<float>>(std::move(v));
     }
 
@@ -57,6 +51,23 @@ namespace jsynth
     return out.c_str();
   }
 
+  bool make_dirs(char const *dir)
+  {
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return std::filesystem::is_directory(dir, ec);
+  }
+
+  char const *cwd()
+  {
+    thread_local std::string out;
+    std::error_code ec;
+    out = std::filesystem::current_path(ec).string();
+    return out.c_str();
+  }
+
+  int run_command(char const *cmd) { return std::system(cmd); }
+
   sample_ref sample_get(char const *name)
   {
     std::lock_guard<std::mutex> l{ mu };
@@ -66,7 +77,7 @@ namespace jsynth
     return silent;
   }
 
-  int sample_length(sample_ref const &s) { return int(s->size() - pad); }
+  int sample_length(sample_ref const &s) { return int(s->size()); }
 
   bool sample_known(char const *name)
   {
@@ -90,6 +101,36 @@ namespace jsynth
     std::lock_guard<std::mutex> l{ mu };
     // Patches hold their own reference, so replacing frees nothing in use.
     table()[name] = std::move(ref);
+  }
+
+  std::vector<float> resample(std::vector<float> v, double from, double to)
+  {
+    if(to <= 0 || from <= 0 || std::fabs(to - from) <= 0.5 || v.size() < 2) return v;
+    size_t const frames = v.size();
+    std::vector<float> out(std::max<size_t>(size_t(double(frames) * to / from), 1));
+    for(size_t i = 0; i < out.size(); ++i)
+    {
+      double const t = double(i) * from / to;
+      size_t const k = std::min(size_t(t), frames - 2);
+      double const a = std::min(1.0, t - double(k));
+      out[i] = float(v[k] * (1 - a) + v[k + 1] * a);
+    }
+    return out;
+  }
+
+  bool sample_export(char const *name, char const *path)
+  {
+    sample_ref s = sample_get(name);
+    int const n = sample_length(s);
+    std::ofstream f(path);
+    if(!f) { err = std::string("can't write ") + path; return false; }
+    char buf[32];
+    for(int i = 0; i < n; ++i)
+    {
+      std::snprintf(buf, sizeof buf, "%af,%s", double((*s)[i]), (i % 8 == 7) ? "\n" : " ");
+      f << buf;
+    }
+    return bool(f);
   }
 
   bool sample_tone(char const *name, double hz, double seconds, double sr)
@@ -160,20 +201,8 @@ namespace jsynth
       }
       mono[i] = float(sum / channels);
     }
-    // Linear resample to the engine rate so speed 1 plays at original pitch.
-    if(target_sr > 0 && std::fabs(target_sr - sr) > 0.5 && frames > 1)
-    {
-      size_t const n = size_t(double(frames) * target_sr / sr);
-      std::vector<float> out(std::max<size_t>(n, 1));
-      for(size_t i = 0; i < out.size(); ++i)
-      {
-        double const t = double(i) * sr / target_sr;
-        size_t const k = std::min(size_t(t), frames - 2);
-        double const a = t - double(k);
-        out[i] = float(mono[k] * (1 - a) + mono[k + 1] * a);
-      }
-      mono = std::move(out);
-    }
+    // Resample to the engine rate so speed 1 plays at original pitch.
+    if(target_sr > 0) mono = resample(std::move(mono), sr, target_sr);
     sample_put(name, std::move(mono));
     return true;
   }

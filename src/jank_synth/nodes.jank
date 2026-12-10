@@ -173,7 +173,7 @@
    :granular
    {:doc "Granular player on a loaded sample (jank-synth.samples); pitch follows the note"
     :role :source
-    :class "daisysp::GranularPlayer"
+    :class "jsynth::granular_player" ; DaisySP's, with safe indexing (patch.hpp)
     :state "jsynth::sample_ref {m}_buf;"
     :init "{m}_buf = jsynth::sample_get({sample}); {m}.Init({m}_buf->data(), jsynth::sample_length({m}_buf), {sr});"
     :params {:sample {:kind :text :default "tone"}

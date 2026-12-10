@@ -65,7 +65,6 @@ namespace jsynth
   // Named mono buffers at the engine rate. A generated patch keeps a
   // sample_ref member, so a sample replaced or reloaded while a patch plays
   // stays alive until that patch is freed (on the control thread).
-  // Buffers carry a padding tail (samples.cpp); sample_length excludes it.
   using sample_ref = std::shared_ptr<std::vector<float>>;
   sample_ref sample_get(char const *name); // unknown name: a silent buffer
   int sample_length(sample_ref const &s);
@@ -76,9 +75,79 @@ namespace jsynth
   bool sample_tone(char const *name, double hz, double seconds, double sr);
   bool sample_load_wav(char const *name, char const *path, double target_sr);
   bool sample_save_wav(char const *name, char const *path, double sr);
+  // Linear resampling, from rate -> to rate.
+  std::vector<float> resample(std::vector<float> v, double from, double to);
+  // Write a sample's values as a C++ initializer list (plugin export).
+  bool sample_export(char const *name, char const *path);
   // Newline-separated names of regular files in dir ("" if missing). For
   // jank, which has no file-seq.
   char const *list_dir(char const *dir);
+  bool make_dirs(char const *dir);
+  char const *cwd();
+  int run_command(char const *cmd); // std::system, for export builds/tests
+
+  // ---- granular player -------------------------------------------------------
+  // DaisySP's GranularPlayer (MIT, Vinícius Fernandes) with safe indexing.
+  // The original reads sample_[(uint32_t)(idxSpeed + idxTransp)] wrapped
+  // once, upward: a negative sum (speed above the transposition ratio, so
+  // the transposition phasor runs backwards) wraps to ~4e9 and crashes,
+  // which clap-validator's param-fuzz-bounds found. Here the index wraps
+  // modulo size both ways; everything else, including the envelope phasor
+  // being advanced twice per sample, is unchanged so the sound matches.
+  struct granular_player
+  {
+    float const *sample_{ nullptr };
+    int size_{ 1 };
+    float sr_{ 48000.0f };
+    float sample_frequency_{ 1.0f };
+    daisysp::Phasor phs_, phs2_, phsImp_, phsImp2_;
+    float cosEnv_[256]{};
+
+    void Init(float const *sample, int size, float sample_rate)
+    {
+      sample_ = sample;
+      size_ = size > 0 ? size : 1;
+      sr_ = sample_rate;
+      phs_.Init(sr_, 0, 0);
+      phsImp_.Init(sr_, 0, 0);
+      phs2_.Init(sr_, 0, 0.5f);
+      phsImp2_.Init(sr_, 0, 0);
+      sample_frequency_ = sr_ / size_;
+      for(int i = 0; i < 256; i++) cosEnv_[i] = sinf((i / 256.0f) * float(M_PI));
+    }
+
+    static float invert(daisysp::Phasor &p, float f) { return f > 0 ? p.Process() : ((p.Process() * -1) + 1); }
+
+    long wrap(float x) const
+    {
+      long i = long(x);
+      i %= size_;
+      return i < 0 ? i + size_ : i;
+    }
+
+    float env(daisysp::Phasor &p)
+    {
+      int i = int(p.Process() * 256);
+      return cosEnv_[i < 0 ? 0 : (i > 255 ? 255 : i)];
+    }
+
+    float Process(float speed, float transposition, float grain_size)
+    {
+      if(grain_size < 1.0f) grain_size = 1.0f;
+      float const speed_hz = speed * sample_frequency_;
+      float const transp = (powf(2.0f, transposition / 1200.0f) - speed) * (1000 / grain_size);
+      phs_.SetFreq(fabsf(speed_hz / 2));
+      phs2_.SetFreq(fabsf(speed_hz / 2));
+      phsImp_.SetFreq(fabsf(transp));
+      phsImp2_.SetFreq(fabsf(transp));
+      float const grain = grain_size * 0.001f * sr_;
+      float const i1 = invert(phs_, speed_hz) * size_ + invert(phsImp_, transp) * grain;
+      float const i2 = invert(phs2_, speed_hz) * size_ + invert(phsImp2_, transp) * grain;
+      float const a = sample_[wrap(i1)] * env(phs_);
+      float const b = sample_[wrap(i2)] * env(phs2_);
+      return (a + b) / 2;
+    }
+  };
 
   template <typename T>
   patch *construct()
