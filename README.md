@@ -13,11 +13,12 @@ for jank.
 [Screencast_20261210_001618.webm](https://github.com/user-attachments/assets/9caf0b98-aec0-49f5-a76c-456b8e0e3931)
 
 
-**Status: prototype (milestones M0–M2 of [PLAN.md](PLAN.md)).** Patches are
-jank data compiled to C++ at runtime; a patch editor, presets, undo and a
-computer-keyboard piano work and are tested headless. Tested on Fedora 44
-with PipeWire. Polyphony, graphs (not just chains) and plugin export are
-next. See [TODO.md](TODO.md).
+**Status: prototype (milestones M0–M2 and polyphony from M3 of
+[PLAN.md](PLAN.md)).** Patches are jank data compiled to C++ at runtime. A
+patch editor, polyphony, presets, undo and a computer-keyboard piano work and
+are tested headless. Tested on Fedora 44 with PipeWire. Graphs (not just
+chains), more DaisySP blocks, MIDI input and plugin export are next. See
+[TODO.md](TODO.md).
 
 ## Requirements
 
@@ -70,7 +71,7 @@ prints `driver: :portaudio` when audio goes to your sound card; `driver:
 [Troubleshooting](#troubleshooting)).
 
 - **Play** with the computer keyboard: `A W S E D F T G Y H U J K` are C to
-  C, `Z`/`X` shift the octave. Notes are monophonic.
+  C, `Z`/`X` shift the octave. **Voices** sets the polyphony (1–16).
 - Each **node panel** has controls generated from the node catalogue.
   Sliders change parameters through atomics read by the audio thread;
   nothing recompiles. Buttons for structural options (oscillator shape,
@@ -95,17 +96,20 @@ and change the patch as data. The window follows.
 (require '[jank-synth.core :as synth])
 
 (synth/load-patch!
-  {:voice [[:osc {:shape :saw}]
+  {:voices 4
+   :voice [[:osc {:shape :saw}]
            [:osc {:shape :saw :detune 0.1}]]
    :chain [[:ladder {:cutoff 700 :res 1.2}]
-           [:adsr {:attack 0.002 :decay 0.2 :sustain 0.3 :release 0.2}]
-           [:delay {:time 0.3 :feedback 0.4 :mix 0.3}]
-           [:limiter {}]]})
+           [:adsr {:attack 0.002 :decay 0.2 :sustain 0.3 :release 0.2}]]
+   :fx [[:delay {:time 0.3 :feedback 0.4 :mix 0.3}]
+        [:limiter {:gain 0.5}]]})
 ;; => {:name "patch_v5", :recompiled? true, :ms 14.2}
 
 (synth/set! :ladder :cutoff 2000)    ; live param: no recompile
 (synth/set! :osc :shape :square)     ; static param: recompile + crossfade
-(synth/note-on! 45) (synth/note-off!)
+(doseq [n [57 60 64]] (synth/note-on! n))   ; a chord
+(synth/note-off! 60)                 ; release one note
+(synth/note-off!)                    ; release all
 (synth/undo!)
 (println (synth/source))             ; the generated C++
 ```
@@ -115,10 +119,21 @@ The scope is a var too: `(in-ns 'jank-synth.ui)` and redefine
 
 ## Patches
 
-A patch is a map of `:voice` (source nodes, summed) and `:chain` (process
-nodes, in order). A node is `[type params]`. Unset params take the
-catalogue default; `:id` names a node (default: its type, then `:osc-2`,
-…). `(synth/catalogue)` lists everything:
+A patch is a map:
+
+| Key | Meaning |
+|---|---|
+| `:voices` | Polyphony, 1–16 (default 1). With more than one, `:chain` needs an `:adsr` so idle voices are silent |
+| `:voice` | Source nodes, summed. Per voice |
+| `:chain` | Process nodes in order. Per voice |
+| `:fx` | Process nodes in order, run once on the sum of all voices (delay, overdrive). Nodes that follow the note (`:adsr`) can't go here |
+
+A node is `[type params]`. Unset params take the catalogue default; `:id`
+names a node (default: its type, then `:osc-2`, …). A limiter always runs
+on the summed output and must come last: at the end of `:fx`, or of
+`:chain` if there's no `:fx`. Notes go to the least recently used free voice;
+when all are busy the oldest note is stolen. `(synth/catalogue)` lists the
+nodes:
 
 | Node | Role | Params |
 |---|---|---|
@@ -129,7 +144,7 @@ catalogue default; `:id` names a node (default: its type, then `:osc-2`,
 | `:adsr` | process | `:attack`, `:decay`, `:sustain`, `:release`; gates on note on/off, scales by velocity |
 | `:overdrive` | process | `:drive` |
 | `:delay` | process | `:time` (≤ 2 s), `:feedback`, `:mix` |
-| `:limiter` | post | `:gain`; must be last |
+| `:limiter` | post | `:gain`; must be last, runs on the sum |
 
 Patches are checked before any C++ is generated. Errors are `ex-info` with
 the `:path` of the bad node, e.g. `[:chain 0]`, and the allowed range or
@@ -211,11 +226,13 @@ scope ◄── ring buffer ◄── PortAudio callback (C++ only) ◄───
   default and range.
 - **`src/jank_synth/compile.jank`**: pure functions. `validate` checks a
   patch, `layout` assigns each live param a slot in the param array,
-  `generate` fills the templates into one C++ struct. Slots 0–3 hold pitch,
-  gate, velocity and a note counter. Live params alternate between two banks
-  on each recompile, so the patch fading out keeps reading its own values.
-- **`src/jank_synth/core.jank`**: `load-patch!`, `set!`, notes, undo/redo,
-  and a cache of compiled structures.
+  `generate` fills the templates into one C++ struct with a nested
+  `voice_t` (the voice and chain nodes) and an array of them, followed by
+  the fx nodes. Slots 0–63 hold pitch, gate, velocity and a note counter for
+  each of 16 voices. Live params alternate between two banks on each
+  recompile, so the patch fading out keeps reading its own values.
+- **`src/jank_synth/core.jank`**: `load-patch!`, `set!`, notes and voice
+  allocation, undo/redo, and a cache of compiled structures.
 - **`src/jank_synth/ui.jank`**: the editor. Node panels are a `jank-qt.ui`
   view of the patch atom.
 - **`src/jank_synth/presets.jank`**: EDN presets in `patches/`.

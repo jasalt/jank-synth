@@ -66,6 +66,20 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
       them to the focused line edit, which accepts them (checked with real
       key events in `editor-test`)
 
-## M3–M4
+## M3: rich content
 
-See PLAN.md milestones; items are added here as they start.
+- [x] polyphony: `:voices` 1–16, nested `voice_t` array in the generated
+      struct, voice allocation in jank (reuse same note, LRU free voice,
+      steal oldest), `note-off!` per note
+- [x] `:fx` section run once on the voice sum; limiter on the sum
+- [x] editor: voices spin box, section headings, chain ⇄ fx button
+- [ ] graphs (mixers, parallel paths, modulation routing)
+- [ ] more DaisySP blocks: drums, physical modelling, chorus/flanger/phaser,
+      wavefolder
+- [ ] step sequencer driven by the sample clock
+- [ ] MIDI input
+- [ ] granular player on a loaded WAV
+
+## M4
+
+See PLAN.md.

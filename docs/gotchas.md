@@ -141,6 +141,20 @@ throws `TODO: port file-seq`; list directories with `std::filesystem` in a
 arity error, as in Clojure. Use `(fn [m _] …)` when a callback gets more
 arguments than it uses.
 
+### Catch all three exception kinds in test step runners
+
+A `qt/later!` callback that catches only `jank.runtime.object_ref` lets
+`std::exception` and `jank.error_ref` escape. jank-qt logs `job threw: …`
+and drops the job, so a chained test never reaches `qt/stop!` and hangs
+until `timeout` kills it, with no failure line. Catch
+`cpp/jank.runtime.object_ref`, `cpp/std.exception` and
+`cpp/jank.error_ref`.
+
+### `flush` isn't ported
+
+`(flush)` throws `TODO: port flesh`. For unbuffered output from a test, run
+it under `stdbuf -oL`.
+
 ## Running things
 
 ### Program arguments to `run-main` need `--`

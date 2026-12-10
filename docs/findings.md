@@ -173,3 +173,22 @@ Gotchas hit:
 - jank has no `clojure.edn`; presets use `read-string`, whose parse errors
   are `jank.error_ref` with no message. `file-seq` throws "TODO: port"; the
   preset listing uses `std::filesystem` in a `cpp/raw` block.
+
+## M3: polyphony
+
+`{:voices n}` generates a nested `voice_t` struct holding the `:voice` and
+`:chain` nodes, an array of `n` of them, and the `:fx` nodes once after it.
+Each voice reads its own pitch/gate/velocity/counter from slots `4k..4k+3`.
+Live params are shared by all voices: one slider moves every voice's filter.
+
+- Voice allocation is jank code on the control thread. The audio thread
+  only sees per-voice slots, so there's nothing to synchronise beyond the
+  atomics.
+- `compile-test` checks that three sine voices give about √3 times the RMS
+  of one, that releasing one of three drops it to about √2, and the
+  allocation order. Breaking the LRU rule fails the test.
+- A polyphonic patch without a gated node is rejected: every voice would
+  play its last pitch forever.
+- The param array grew from 256 to 512 floats: 64 for note state, two banks
+  of 224. All 512 are copied out of the atomics once per block, which is
+  well under a microsecond.
