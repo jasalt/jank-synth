@@ -112,6 +112,7 @@
 (defn set-param! [i v] (cpp/jsynth.set_param (->int i) (->double v)) v)
 (defn param [i] (cpp/jsynth.get_param (->int i)))
 (defn set-gain! [g] (cpp/jsynth.set_gain (->double g)) g)
+(defn gain [] (cpp/jsynth.get_gain))
 (defn set-fade-ms! [ms] (cpp/jsynth.set_fade_ms (->double ms)) ms)
 
 (defn stats []

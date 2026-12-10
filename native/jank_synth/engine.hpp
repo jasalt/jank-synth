@@ -305,6 +305,7 @@ namespace jsynth
     return i >= 0 && i < max_params ? eng.params[i].load(std::memory_order_relaxed) : 0.0;
   }
   inline void set_gain(double g) { eng.gain.store(float(g), std::memory_order_relaxed); }
+  inline double get_gain() { return eng.gain.load(std::memory_order_relaxed); }
   inline void set_fade_ms(double ms)
   {
     eng.fade_samples.store(std::max(1, int(ms * 0.001 * eng.sr)), std::memory_order_relaxed);
