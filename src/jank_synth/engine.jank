@@ -95,6 +95,18 @@
   []
   (cpp/jsynth.collect))
 
+;; ---- sequencer (low level; see jank-synth.seq) -------------------------------
+
+(defn seq-play! [on?] (cpp/jsynth.seq_play (boolean on?)) on?)
+(defn seq-playing? [] (cpp/jsynth.seq_playing))
+(defn seq-set-step! [track step note vel]
+  (cpp/jsynth.seq_set (->int track) (->int step) (->double note) (->double vel)))
+(defn seq-set-voice! [track v] (cpp/jsynth.seq_voice (->int track) (->int v)))
+(defn seq-set-timing! [bpm steps per-beat gate]
+  (cpp/jsynth.seq_timing (->double bpm) (->int steps) (->int per-beat) (->double gate)))
+(defn seq-current-step [] (cpp/jsynth.seq_current))
+(defn seq-steps-played [] (cpp/jsynth.seq_steps_played))
+
 ;; ---- params and meters ------------------------------------------------------
 
 (defn set-param! [i v] (cpp/jsynth.set_param (->int i) (->double v)) v)

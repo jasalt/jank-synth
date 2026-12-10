@@ -1,0 +1,103 @@
+(ns jank-synth.seq
+  "Step sequencer. A pattern is data; the engine plays it sample-accurately
+   on the audio thread, so timing doesn't depend on jank or the GUI.
+
+     (seq/play! {:bpm 124 :steps 16
+                 :tracks [{:voice 0 :notes [36 nil nil nil 36 nil nil nil
+                                            36 nil nil nil 36 nil 36 nil]}
+                          {:voice 1 :notes \"..x...x...x...x.\" :note 60}]})
+     (seq/stop!)
+
+   Pattern keys:
+     :bpm      beats per minute (default 120)
+     :steps    pattern length, 1..64 (default 16)
+     :per-beat steps per beat (default 4: 16th notes)
+     :gate     fraction of a step the note is held, 0..1 (default 0.5)
+     :tracks   up to 8 tracks:
+       :voice  patch voice the track plays (0-based, < the patch's :voices).
+               Give each track its own voice. The sequencer owns that
+               voice's note slots while playing; keyboard notes that land on
+               it are overridden.
+       :notes  a vector of MIDI notes (nil = rest), or a string where x/X
+               plays :note (X at full velocity, x at :vel) and anything else
+               rests
+       :note   note for string patterns (default 60)
+       :vel    velocity, 0..1 (default 0.8); a vector entry may also be
+               [note vel]
+               A track shorter than :steps repeats.
+
+   Editing a playing pattern (play! again) takes effect on the next step."
+  (:require [jank-synth.engine :as e]))
+
+(def max-tracks 8)
+(def max-steps 64)
+
+(defonce pattern (atom nil))
+
+(defn- fail [msg data] (throw (ex-info (str "jank-synth.seq: " msg) data)))
+
+(defn- track-steps
+  "Track -> vector of [note vel] or nil, one per step."
+  [{:keys [notes note vel] :or {note 60 vel 0.8}} i]
+  (cond
+    (string? notes)
+    (mapv (fn [c] (case c \x [note vel] \X [note 1.0] nil)) notes)
+    (vector? notes)
+    (mapv (fn [x]
+            (cond (nil? x) nil
+                  (number? x) [x vel]
+                  (and (vector? x) (= 2 (count x)) (every? number? x)) x
+                  :else (fail (str "track " i ": a step must be a note, [note vel] or nil, got " (pr-str x))
+                              {:track i :step x})))
+          notes)
+    :else (fail (str "track " i ": :notes must be a vector or a string") {:track i})))
+
+(defn normalise
+  "Validate a pattern and fill defaults. Returns
+   {:bpm :steps :per-beat :gate :tracks [{:voice v :steps [[note vel]|nil ...]}]}."
+  [p]
+  (let [{:keys [bpm steps per-beat gate tracks]
+         :or {bpm 120 steps 16 per-beat 4 gate 0.5 tracks []}} p]
+    (when-not (and (number? bpm) (< 0 bpm 1000)) (fail ":bpm must be in (0, 1000)" {:bpm bpm}))
+    (when-not (and (integer? steps) (<= 1 steps max-steps))
+      (fail (str ":steps must be an integer in [1, " max-steps "]") {:steps steps}))
+    (when-not (and (integer? per-beat) (<= 1 per-beat 16)) (fail ":per-beat must be in [1, 16]" {:per-beat per-beat}))
+    (when-not (and (number? gate) (< 0 gate 1)) (fail ":gate must be in (0, 1)" {:gate gate}))
+    (when (> (count tracks) max-tracks) (fail (str "at most " max-tracks " tracks") {:count (count tracks)}))
+    (let [ts (vec (map-indexed
+                    (fn [i t]
+                      (let [v (:voice t)]
+                        (when-not (and (integer? v) (<= 0 v 15))
+                          (fail (str "track " i ": :voice must be an integer in [0, 15]") {:track i :voice v}))
+                        (let [st (track-steps t i)]
+                          (doseq [[n vel] (remove nil? st)]
+                            (when-not (<= 0 n 127) (fail (str "track " i ": note out of range: " n) {:track i :note n}))
+                            (when-not (<= 0 vel 1) (fail (str "track " i ": velocity out of range: " vel) {:track i :vel vel})))
+                          {:voice v :steps st})))
+                    tracks))
+          dup (first (for [[v c] (frequencies (map :voice ts)) :when (> c 1)] v))]
+      (when dup (fail (str "two tracks play voice " dup) {:voice dup}))
+      {:bpm bpm :steps steps :per-beat per-beat :gate gate :tracks ts})))
+
+(defn load!
+  "Write pattern p into the engine without starting or stopping it."
+  [p]
+  (let [{:keys [bpm steps per-beat gate tracks] :as n} (normalise p)]
+    (e/seq-set-timing! bpm steps per-beat gate)
+    (dotimes [t max-tracks]
+      (let [{:keys [voice] st :steps} (get tracks t)]
+        (e/seq-set-voice! t (if voice voice -1))
+        (dotimes [s max-steps]
+          (let [[note vel] (when st (get st (mod s (max 1 (count st)))))]
+            (e/seq-set-step! t s (if note note -1) (or vel 0))))))
+    (reset! pattern p)
+    n))
+
+(defn play!
+  "Load pattern p (or the current one) and start playing."
+  ([] (play! @pattern))
+  ([p] (load! p) (e/seq-play! true) p))
+
+(defn stop! [] (e/seq-play! false) nil)
+(defn playing? [] (e/seq-playing?))
+(defn current-step "Step playing now, or -1." [] (e/seq-current-step))
