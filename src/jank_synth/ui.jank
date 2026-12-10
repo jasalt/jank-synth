@@ -17,6 +17,7 @@
             [jank-qt.ui :as ui]
             [jank-synth.core :as synth]
             [jank-synth.engine :as e]
+            [jank-synth.compile :as c]
             [jank-synth.nodes :as nodes]
             [jank-synth.presets :as presets]
             [jank-synth.seq :as seq]
@@ -46,20 +47,59 @@
 (defn- with-sections [p]
   (let [v (:voice p)]
     (cond-> (assoc p :voice (if (keyword? (first v)) [v] (vec v)) :chain (vec (:chain p)))
-      (contains? p :fx) (update :fx vec))))
+      (contains? p :fx) (update :fx vec)
+      (contains? p :mod) (update :mod vec))))
 
-(defn remove-node [p section i]
-  (let [p (with-sections p)
-        v (get p section)]
-    (assoc p section (vec (concat (subvec v 0 i) (subvec v (inc i)))))))
+(defn- drop-empty-mod [p]
+  (if (and (contains? p :mod) (empty? (:mod p))) (dissoc p :mod) p))
+
+(defn- pin-ids
+  "With modulators, give numbered default ids (:osc-2) explicitly, so
+   moving or removing a node of the same type can't renumber them under a
+   modulator's :to."
+  [p]
+  (if (seq (:mod p))
+    (let [ns (c/validate p)
+          dup-types (set (for [[t k] (frequencies (map :type ns)) :when (> k 1)] t))]
+      (reduce (fn [p {:keys [id type path params]}]
+                (if (and (dup-types type) (not (:id params)))
+                  (update-in p path (fn [[t ps]] [t (assoc (or ps {}) :id id)]))
+                  p))
+              p ns))
+    p))
+
+(defn- node-id-at
+  "Id of the node at [section i], as compile/analyse assigns it."
+  [p section i]
+  (:id (first (filter #(= [section i] (:path %)) (c/validate p)))))
+
+(defn remove-node
+  "Remove the node at [section i], and any modulators aimed at it."
+  [p section i]
+  (let [p (pin-ids (with-sections p))
+        id (node-id-at p section i)
+        v (get p section)
+        p (assoc p section (vec (concat (subvec v 0 i) (subvec v (inc i)))))]
+    (drop-empty-mod
+      (if (and (contains? p :mod) (not= :mod section))
+        (update p :mod (fn [ms] (vec (remove #(= id (first (:to (second %)))) ms))))
+        p))))
 
 (defn move-node [p section i delta]
-  (let [p (with-sections p)
+  (let [p (pin-ids (with-sections p))
         v (get p section)
         j (+ i delta)]
     (if (and (<= 0 j) (< j (count v)))
       (assoc p section (assoc v i (nth v j) j (nth v i)))
       p)))
+
+(defn- default-target-param
+  "The param a new modulator should sweep on a node type: a musically
+   obvious one when there is one."
+  [type]
+  (let [live (nodes/live-params type)]
+    (or (first (filter (set live) [:cutoff :level :depth :index :gain :drive]))
+        (first live))))
 
 (defn add-node
   "Sources go to :voice. Others go to :chain, or to :fx when the patch has
@@ -69,15 +109,28 @@
   (let [p (with-sections p)
         role (:role (nodes/node type))
         section (cond (= :source role) :voice
+                      (= :mod role) :mod
                       (and (seq (:fx p)) (not (nodes/uses-note? type))) :fx
                       :else :chain)
         section (if (and (= :post role) (seq (:fx p))) :fx section)
-        v (get p section)
-        k (if (or (= :source role) (= :post role))
+        v (get p section [])
+        k (if (or (= :source role) (= :post role) (= :mod role))
             (count v)
             (or (first (keep-indexed #(when (= :post (:role (nodes/node (first %2)))) %1) v))
-                (count v)))]
-    (assoc p section (vec (concat (subvec v 0 k) [[type {}]] (subvec v k))))))
+                (count v)))
+        ;; A new modulator needs a target: the first live param of the
+        ;; first voice-chain node it can drive (else of any node).
+        params (if (= :mod role)
+                 (let [ns (remove #(= :mod (:section %)) (c/validate p))
+                       ok? #(and (not= :post (:role (nodes/node (:type %))))
+                                 (seq (nodes/live-params (:type %)))
+                                 (or (= :voice (:place %)) (not (nodes/uses-note? type))))
+                       t (or (first (filter #(and (= :chain (:section %)) (ok? %)) ns))
+                             (first (filter ok? ns)))]
+                   (when-not t (throw (ex-info (str "no param for " type " to modulate") {:type type})))
+                   {:to [(:id t) (default-target-param (:type t))]})
+                 {})]
+    (assoc p section (vec (concat (subvec v 0 k) [[type params]] (subvec v k))))))
 
 (defn- post? [node] (= :post (:role (nodes/node (first node)))))
 
@@ -85,7 +138,7 @@
   "Move a node between :chain and :fx (end of :chain / start of :fx). Post
    nodes (limiter) follow to the end of whichever section is last."
   [p section i]
-  (let [p (with-sections p)
+  (let [p (pin-ids (with-sections p))
         p (update p :fx #(vec (or % [])))
         node (get-in p [section i])
         p (remove-node p section i)
@@ -141,6 +194,33 @@
      [:QLabel {:text (if (keyword? v) "" (str (fmt v) (when (:unit spec) (str " " (:unit spec)))))
                :minimum-size {:width 70 :height 0}}]]))
 
+(defn- mod-target-rows
+  "Two rows of buttons choosing a modulator's target node and param."
+  [{:keys [id path params]}]
+  (let [[tid tk] (:to params)
+        ns (remove #(or (= :mod (:section %)) (= :post (:role (nodes/node (:type %)))))
+                   (get-in @synth/state [:layout :nodes]))
+        target (first (filter #(= tid (:id %)) ns))
+        retarget (fn [to] (edit! #(assoc-in % (conj path 1 :to) to)))]
+    ;; A list, not a vector: jank-qt.ui splices seqs, but reads a vector
+    ;; as a node.
+    (list
+     [:QWidget {:key "to-node" :layout [:hbox {:margins 0 :spacing 2}]}
+      [:QLabel {:text "to" :minimum-size {:width 70 :height 0}}]
+      (for [n ns :when (seq (nodes/live-params (:type n)))]
+        [:QPushButton {:key (name (:id n)) :text (name (:id n)) :checkable true
+                       :checked (= tid (:id n)) :object-name (wname :to id (:id n))
+                       :on {:clicked (fn [] (retarget [(:id n) (default-target-param (:type n))]))}}])
+      [:QWidget {:key "pad" :stretch 1}]]
+     [:QWidget {:key "to-param" :layout [:hbox {:margins 0 :spacing 2}]}
+      [:QLabel {:text "" :minimum-size {:width 70 :height 0}}]
+      (when target
+        (for [k (nodes/live-params (:type target))]
+          [:QPushButton {:key (name k) :text (name k) :checkable true :checked (= tk k)
+                         :object-name (wname :to id tid k)
+                         :on {:clicked (fn [] (retarget [tid k]))}}]))
+      [:QWidget {:key "pad" :stretch 1}]])))
+
 (defn- node-panel [{:keys [id type path] :as node}]
   (let [[section i] path
         doc (:doc (nodes/node type))
@@ -155,16 +235,18 @@
       [:QLabel {:text (or doc "") :stretch 1 :word-wrap true}]
       (button "↑" "up" #(move-node % section i -1))
       (button "↓" "down" #(move-node % section i 1))
-      (when (and (not= :voice section) (not= :post (:role (nodes/node type))))
+      (when (and (#{:chain :fx} section) (not= :post (:role (nodes/node type))))
         (button (if (= :fx section) "V" "FX")
                 "fx" #(move-to-fx % section i)))
       (button "✕" "remove" #(remove-node % section i))]
+     (when (= :mod section) (mod-target-rows node))
      (for [k (nodes/param-keys type)] (param-row node k))]))
 
 (def section-titles
   {:voice "Voice sources (per voice, summed)"
    :chain "Voice chain (per voice)"
-   :fx "FX (once, on the sum of all voices)"})
+   :fx "FX (once, on the sum of all voices)"
+   :mod "Modulation (each sweeps a param of another node)"})
 
 (defn nodes-view []
   (let [{:keys [nodes voices]} (:layout @synth/state)
@@ -178,9 +260,9 @@
                                           (edit! #(assoc % :voices k))))}}]
       [:QLabel {:key "hint" :stretch 1
                 :text "More than one voice needs an adsr in the voice chain."}]]
-     (for [section [:voice :chain :fx]
+     (for [section [:voice :chain :fx :mod]
            :let [ns (get by-section section)]
-           :when (or (seq ns) (not= :fx section))]
+           :when (or (seq ns) (#{:voice :chain} section))]
        [:QWidget {:key (name section) :layout [:vbox {:spacing 6 :margins 0}]}
         [:QLabel {:text (get section-titles section) :style-sheet "font-weight: bold"}]
         (for [n ns] (node-panel n))])
