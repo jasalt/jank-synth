@@ -1,0 +1,165 @@
+(ns jank-synth.export-test
+  "M4: export patches as CLAP plugins, build them with CMake, render the
+   same notes and param changes through the plugin (native/clap/
+   clap_render.cpp, a minimal host) and the live engine, and compare.
+   Polyphony with stealing, modulation, fx, struck sources and an embedded
+   sample are covered."
+  (:require [clojure.string :as str]
+            [jank-synth.core :as synth]
+            [jank-synth.engine :as e]
+            [jank-synth.export :as export]
+            [jank-synth.samples :as samples])
+  (:include "fstream" "cstring" "cmath" "jank_synth/engine.hpp"))
+
+(defonce failures (atom []))
+(defn- check [label ok] (when-not ok (swap! failures conj label)) ok)
+(defn- error-of [f]
+  (try (f) nil (catch cpp/jank.runtime.object_ref ex (ex-message ex))))
+
+(cpp/raw "namespace jsynth::export_test {
+  inline std::vector<float> plugin_out;
+  inline int read_f32(char const *path) {
+    std::ifstream f(path, std::ios::binary);
+    std::vector<char> b((std::istreambuf_iterator<char>(f)), {});
+    plugin_out.assign(b.size() / 4, 0.0f);
+    std::memcpy(plugin_out.data(), b.data(), plugin_out.size() * 4);
+    return int(plugin_out.size());
+  }
+  // Largest |engine - plugin| over the offline buffer at offset off.
+  inline long first_bad = -1;
+  // Engine output, appended per render (target/export/<label>/engine.f32).
+  inline void append_engine(char const *path) {
+    std::ofstream f(path, std::ios::binary | std::ios::app);
+    f.write(reinterpret_cast<char const *>(jsynth::offline.data()), std::streamsize(jsynth::offline.size() * 4));
+  }
+  inline double max_diff(int off) {
+    double d = 0;
+    for(size_t i = 0; i < jsynth::offline.size() && off + i < plugin_out.size(); ++i) {
+      double const x = std::fabs(jsynth::offline[i] - plugin_out[off + i]);
+      if(x > 1e-5 && first_bad < 0) first_bad = long(off + i);
+      d = std::max(d, x);
+    }
+    return d;
+  }
+  inline double peak_at(int off, int n) {
+    double p = 0;
+    for(int i = off; i < off + n && i < int(plugin_out.size()); ++i) p = std::max(p, double(std::fabs(plugin_out[i])));
+    return p;
+  }
+}")
+
+(defn- render-both
+  "Run script steps [[:on k vel] [:off k] [:param id v] [:render n]] on the
+   engine (synth/note-on! etc. + e/render!) and write the same for
+   clap-render. Returns {:diff max-diff :peak engine-peak :n total}."
+  [host plugin dir ps steps]
+  (let [lines (for [[op a b] steps]
+                (case op
+                  :on (str "on " a " " b)
+                  :off (str "off " a)
+                  :param (str "param " a " " b)
+                  (:render :warm) (str "render " a)))]
+    (spit (str dir "/script.txt") (str (str/join "\n" lines) "\n"))
+    (let [rc (cpp/jsynth.run_command (str "'" host "' '" plugin "' '" dir "/script.txt' '" dir "/out.f32' > '" dir "/host.log' 2>&1"))]
+      (check (str "clap-render ran: " dir) (= 0 rc)))
+    (cpp/jsynth.export_test.read_f32 (str dir "/out.f32"))
+    (cpp/jsynth.run_command (str "rm -f '" dir "/engine.f32'"))
+    (loop [steps steps off 0 diff 0.0 peak 0.0]
+      (if-let [[op a b] (first steps)]
+        (case op
+          :on (do (synth/note-on! a b) (recur (rest steps) off diff peak))
+          :off (do (synth/note-off! a) (recur (rest steps) off diff peak))
+          :param (let [{:keys [node param]} (nth ps a)]
+                   (synth/set! node param b)
+                   (recur (rest steps) off diff peak))
+          :warm (do (e/render! a) (cpp/jsynth.export_test.append_engine (str dir "/engine.f32"))
+                    (recur (rest steps) (+ off a) diff peak))
+          :render (let [r (e/render! a)]
+                    (cpp/jsynth.export_test.append_engine (str dir "/engine.f32"))
+                    (recur (rest steps) (+ off a)
+                           (max diff (cpp/jsynth.export_test.max_diff off))
+                           (max peak (:peak r)))))
+        {:diff diff :peak peak :n off}))))
+
+(defn- roundtrip
+  "Export patch, build, and compare plugin vs engine on steps."
+  [host label patch steps]
+  (let [dir (str "target/export/test-" label)
+        _ (synth/note-off!)
+        _ (reset! synth/voices {:clock 0 :by-voice {}})
+        x (export/clap! patch dir {:name (str "test " label)})
+        plugin (export/build! x)
+        ;; Engine: a fresh instance, as the plugin's activate makes one.
+        _ (synth/load-patch! patch)
+        _ (synth/reload!)
+        _ (e/set-fade-ms! 0)
+        _ (synth/note-off!)
+        _ (reset! synth/voices {:clock 0 :by-voice {}})
+        ;; note-off! leaves pitch in the slots; a fresh plugin has 0 (440 Hz
+        ;; default), and free-running oscillators would drift apart.
+        _ (doseq [i (range (* 4 16))] (e/set-param! i 0))
+        _ (cpp/= cpp/jsynth.export_test.first_bad -1)
+        ;; A first render, not compared: the engine takes the swap (its
+        ;; first sample still fades from the previous patch).
+        r (render-both host plugin dir (:params x) (cons [:warm 64] steps))]
+    (check (str label " matches the engine, max diff " (:diff r) " from sample "
+                cpp/jsynth.export_test.first_bad)
+           (< (:diff r) 1e-5))
+    (check (str label " audible, peak " (:peak r)) (> (:peak r) 0.01))
+    (assoc r :x x :log (slurp (str dir "/host.log")))))
+
+(defn -main [& _]
+  (e/set-sample-rate! 48000)
+  (e/set-gain! 0.5)
+  (let [host (export/build-render-host!)]
+    ;; Mono subtractive with a live param automated mid-note.
+    (let [r (roundtrip host "acid"
+                       {:voice [:osc {:shape :saw :level 0.6}]
+                        :chain [[:svf {:cutoff 600 :res 0.6}] [:adsr {:attack 0.01 :release 0.2}]]
+                        :fx [[:limiter {}]]}
+                       [[:on 45 1.0] [:render 4800] [:param 0 0.8] [:render 3000]
+                        [:off 45] [:render 9600] [:on 57 0.5] [:render 777] [:render 4096]])]
+      (check (str "host saw params: " (:log r)) (re-find #"param 0 " (:log r)))
+      (check "host saw extensions" (re-find #"params 1 audio-ports 1 note-ports 1 state 1" (:log r)))
+      (check "plugin id" (re-find #"id org.jank-synth.test-acid" (:log r)))
+      (check (str "every live param exported: " (mapv (juxt :module :name) (:params (:x r))))
+             (= 11 (count (:params (:x r))))))
+    ;; Polyphony with stealing, modulation, fx.
+    (roundtrip host "poly"
+               {:voices 2
+                :voice [:osc {:shape :square :level 0.3}]
+                :chain [[:svf {:cutoff 1200}] [:adsr {:attack 0.005 :release 0.1}]]
+                :fx [[:chorus {}] [:delay {:time 0.1 :feedback 0.3}] [:limiter {}]]
+                :mod [[:lfo {:to [:svf :cutoff] :rate 3 :amount 0.3}]
+                      [:velocity {:to [:osc :level] :amount 0.4}]]}
+               [[:on 60 1.0] [:render 2400] [:on 64 0.4] [:render 2400]
+                [:on 67 0.8] [:render 4800] [:off 64] [:render 2400] [:off 60] [:off 67] [:render 9600]])
+    ;; Struck physical model and drums.
+    (roundtrip host "struck"
+               {:voices 3 :voice [:string {}] :chain [[:adsr {:release 1}]]}
+               [[:on 48 1.0] [:render 4800] [:on 55 0.7] [:render 9600] [:off 48] [:render 4800]])
+    ;; Granular on an embedded sample.
+    (samples/tone! "exp-tone" 330 0.5)
+    (let [r (roundtrip host "grains"
+                       {:voice [:granular {:sample "exp-tone" :grain 40}] :chain [[:adsr {}]]}
+                       ;; speed 4 above the transposition ratio used to crash.
+                       [[:on 60 1.0] [:render 9600] [:on 67 1.0] [:render 9600]
+                        [:param 2 4.0] [:on 36 1.0] [:render 4800] [:param 2 -4.0] [:render 4800]])]
+      (check "sample embedded" (= ["exp-tone"] (:samples (:x r)))))
+    ;; clap-validator (free-audio), when installed: CLAP_VALIDATOR=path or
+    ;; on PATH. It found a granular crash and state bugs (docs/findings.md).
+    (let [v (str "${CLAP_VALIDATOR:-clap-validator}")
+          dir "target/export/test-grains"
+          rc (cpp/jsynth.run_command (str "command -v " v " > /dev/null"))]
+      (if (= 0 rc)
+        (let [rc (cpp/jsynth.run_command (str v " validate --only-failed " dir "/build/test_grains.clap > "
+                                               dir "/validator.log 2>&1"))]
+          (check (str "clap-validator passes (see " dir "/validator.log)") (= 0 rc))
+          (println "clap-validator:" (last (str/split-lines (slurp (str dir "/validator.log"))))))
+        (println "clap-validator not found; skipped")))
+    ;; Bad patches don't export.
+    (check "invalid patch rejected" (error-of #(export/clap! {:voice [:nope {}]} "target/export/bad"))))
+  (if (empty? @failures)
+    (println "clap export builds and matches the engine passed")
+    (do (doseq [f @failures] (println "FAILED:" f))
+        (cpp/exit 1))))
