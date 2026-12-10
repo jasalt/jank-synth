@@ -376,10 +376,18 @@ namespace
     if(text.compare(0, sizeof state_magic - 1, state_magic) != 0) return false;
     auto *pl = self(c);
     char const *p = text.c_str() + sizeof state_magic - 1;
-    int i, used;
-    double v;
-    while(std::sscanf(p, "%d %lf%n", &i, &v, &used) == 2)
+    // strtod only: with glibc >= 2.38 headers, sscanf and strtol bind to
+    // __isoc23_* symbols that older hosts' glibc (e.g. Flatpak runtimes)
+    // lacks, and the plugin then fails to load.
+    for(;;)
     {
+      char *e1 = nullptr, *e2 = nullptr;
+      double const id = std::strtod(p, &e1);
+      if(e1 == p) break;
+      double const v = std::strtod(e1, &e2);
+      if(e2 == e1) break;
+      int const i = int(id);
+      int const used = int(e2 - p);
       if(i >= 0 && i < info::param_count)
       {
         auto const &pi = info::params[i];

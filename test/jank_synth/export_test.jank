@@ -134,6 +134,16 @@
       (check (str "host saw params: " (:log r)) (re-find #"param 0 " (:log r)))
       (check "host saw extensions" (re-find #"params 1 audio-ports 1 note-ports 1 state 1" (:log r)))
       (check "plugin id" (re-find #"id org.jank-synth.test-acid" (:log r)))
+      ;; Portable binary: loads in hosts with an older glibc than this
+      ;; machine's (Bitwig's Flatpak failed on GLIBC_ABI_GNU2_TLS).
+      (let [so "target/export/test-acid/build/test_acid.clap"
+            out "target/export/test-acid/deps.txt"]
+        (cpp/jsynth.run_command (str "{ readelf -V " so "; readelf -d " so "; objdump -T " so "; } > " out " 2>&1"))
+        (let [deps (slurp out)
+              newest (->> (re-seq #"GLIBC_2\.(\d+)" deps) (map (comp parse-long second)) (apply max 0))]
+          (check "no GLIBC_ABI_GNU2_TLS (TLS dialect)" (not (re-find #"GNU2_TLS" deps)))
+          (check "no RUNPATH into the build machine" (not (re-find #"RUNPATH|RPATH" deps)))
+          (check (str "glibc symbols at most 2.34, newest 2." newest) (<= 1 newest 34))))
       (check (str "every live param exported: " (mapv (juxt :module :name) (:params (:x r))))
              (= 11 (count (:params (:x r))))))
     ;; Polyphony with stealing, modulation, fx.
@@ -205,8 +215,11 @@
     ;; on PATH. It found a granular crash and state bugs (docs/findings.md).
     ;; Every exported plugin: param fuzzing found a NaN (osc above Nyquist)
     ;; that only some patches reach.
-    (let [v (str "${CLAP_VALIDATOR:-clap-validator}")
-          rc (cpp/jsynth.run_command (str "command -v " v " > /dev/null"))]
+    ;; Plugins have no RUNPATH (hosts bring libstdc++); the validator doesn't
+    ;; load it, so point it at the toolchain's.
+    (let [v (str "LD_LIBRARY_PATH=\"$(dirname \"$(${CXX:-c++} -print-file-name=libstdc++.so.6)\")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\" "
+                 "${CLAP_VALIDATOR:-clap-validator}")
+          rc (cpp/jsynth.run_command "command -v ${CLAP_VALIDATOR:-clap-validator} > /dev/null")]
       (if (= 0 rc)
         (doseq [t ["acid" "poly" "split" "pattern" "struck" "grains"]]
           (let [dir (str "target/export/test-" t)
