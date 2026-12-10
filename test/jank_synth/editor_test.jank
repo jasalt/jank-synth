@@ -6,6 +6,7 @@
   (:require [jank-qt.core :as qt]
             [jank-synth.core :as synth]
             [jank-synth.engine :as e]
+            [jank-synth.midi :as midi]
             [jank-synth.presets :as presets]
             [jank-synth.seq :as seq]
             [jank-synth.ui :as ui])
@@ -121,6 +122,18 @@ inline bool save(long long id, char const *path) {
                            (not (contains? (synth/patch) :fx))))
                (synth/note-off!)
                (synth/load-patch! {:voice [:osc] :chain [[:adsr {}]]}))
+          ;; MIDI learn from the panel: arm, move a CC, the button shows it.
+          #(do (check "learn button" (= "learn" (qt/get (find "learn-adsr-sustain") :text)))
+               (click! (find "learn-adsr-sustain")))
+          #(do (check "armed shows" (= "move a CC" (qt/get (find "learn-adsr-sustain") :text)))
+               (midi/inject! :cc 0 20 0)
+               (midi/pump!))
+          #(do (check "learned CC 20" (= "CC 20" (qt/get (find "learn-adsr-sustain") :text)))
+               (check "CC applied" (= 0.0 (synth/get-param :adsr :sustain)))
+               (click! (find "learn-adsr-sustain")))
+          #(click! (find "learn-adsr-sustain"))
+          #(do (check "click while armed unmaps" (and (nil? (midi/cc-of :adsr :sustain)) (nil? (midi/armed))))
+               (check "button back to learn" (= "learn" (qt/get (find "learn-adsr-sustain") :text))))
           ;; Keyboard.
           #(do (ui/key-event! {:type :key-press :text "a"})
                (check "A plays C4" (and (near? (e/param 0) 261.63 0.1) (= 1.0 (e/param 1)))))

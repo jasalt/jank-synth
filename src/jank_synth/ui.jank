@@ -227,7 +227,21 @@
                          :object-name (wname :param id k opt)
                          :on {:clicked (fn [] (report! #(synth/set! id k opt)))}}])])
      [:QLabel {:text (if (or (keyword? v) (string? v)) "" (str (fmt v) (when (:unit spec) (str " " (:unit spec)))))
-               :minimum-size {:width 70 :height 0}}]]))
+               :minimum-size {:width 70 :height 0}}]
+     (when (= :live (:kind spec))
+       (let [armed? (= [id k] (midi/armed))
+             cc (midi/cc-of id k)]
+         ;; MIDI learn: click, then move a controller. Clicking while armed
+         ;; cancels and removes the param's mapping.
+         [:QPushButton {:text (cond armed? "move a CC" cc (str "CC " cc) :else "learn")
+                        :checkable true :checked armed?
+                        :tool-tip "MIDI learn: click, then move a knob. Click again to unmap."
+                        :minimum-size {:width 76 :height 0} :maximum-size {:width 76 :height 100}
+                        :object-name (wname :learn id k)
+                        :on {:clicked (fn []
+                                        (if armed?
+                                          (do (midi/unmap! id k) (midi/arm!))
+                                          (midi/arm! id k)))}}]))]))
 
 (defn- mod-target-rows
   "Two rows of buttons choosing a modulator's target node and param."
@@ -525,7 +539,7 @@
                                       :style-sheet "color: #e05050"} win)
         status (qt/make :QLabel {:object-name "status"} win)
         timer (qt/make :QTimer {:interval 33} win)
-        mount (ui/mount! 0 #'nodes-view {:watch [synth/state]})]
+        mount (ui/mount! 0 #'nodes-view {:watch [synth/state midi/config]})]
     (set-scroll-widget! area (ui/root mount))
     (refresh-presets! preset-box nil)
     (fill-types! types)
