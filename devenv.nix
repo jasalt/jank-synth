@@ -10,6 +10,7 @@ in
     qt.qtbase
     qt.qtwayland
     pkgs.portaudio
+    pkgs.alsa-lib   # MIDI input (ALSA sequencer)
     pkgs.pipewire   # ALSA plugin: Nix alsa-lib can't load the host's
     pkgs.clang      # builds target/libdaisysp.so against the same glibc as jank
     pkgs.gcc

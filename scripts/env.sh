@@ -30,11 +30,11 @@ synth_srcs=("$root"/native/jank_synth/*.cpp)
 if [[ ! -f $synth_lib || -n $(find "$root/native" -newer "$synth_lib" \( -name '*.cpp' -o -name '*.hpp' \) | head -1) ]]; then
   echo "building $synth_lib" >&2
   ${CXX:-clang++} -std=c++17 -O2 -fPIC -shared -I "$root/native" "${daisy_incs[@]}" \
-    "${synth_srcs[@]}" -o "$synth_lib"
+    "${synth_srcs[@]}" $(pkg-config --cflags --libs alsa) -o "$synth_lib"
 fi
 
 jank_flags=()
-for f in $(pkg-config --cflags --libs Qt6Widgets portaudio-2.0); do
+for f in $(pkg-config --cflags --libs Qt6Widgets portaudio-2.0 alsa); do
   case $f in
     -I*|-D*|-L*) jank_flags+=("${f:0:2}" "${f:2}") ;;
     -l*) jank_flags+=("$f") ;;
