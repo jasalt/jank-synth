@@ -8,6 +8,7 @@
      :role    :source  produces x from nothing (first node of a chain)
               :process x -> x, per sample
               :post    runs once per block over the whole output buffer
+              :mod     a modulator in the patch's :mod section
      :class   C++ member type
      :params  {param-key spec}; spec keys:
                 :kind     :live   a float in the engine's param atomics,
@@ -25,6 +26,8 @@
      :tick    C++ per sample; reads/writes float x. {m} = member. Any param
               is also available by name, e.g. {feedback}.
      :post    for :post nodes: C++ per block over out[0..n).
+     :mod     for :mod nodes: C++ per sub-block of bn samples that sets
+              {out} to the modulator's value (-1..1 or 0..1).
      :prelude C++ per block after the params, before the sample loop.
      :state   extra C++ member declarations, e.g. bool {m}_gate{false};
 
@@ -318,6 +321,38 @@
     :block {:downsample "{m}.SetDownsampleFactor({v});"
             :crush "{m}.SetBitcrushFactor({v});"}
     :tick "x = {m}.Process(x);"}
+
+   :lfo
+   {:doc "LFO modulator: moves its :to param by ±:amount of the param's range"
+    :role :mod
+    :class "daisysp::Oscillator"
+    :init "{m}.Init({sr}); {m}.SetAmp(1.0f); {m}.SetWaveform({shape});"
+    :params {:shape {:kind :static :default :sine
+                     :values {:sine "daisysp::Oscillator::WAVE_SIN"
+                              :triangle "daisysp::Oscillator::WAVE_TRI"
+                              :saw "daisysp::Oscillator::WAVE_SAW"
+                              :square "daisysp::Oscillator::WAVE_SQUARE"}}
+             :rate {:kind :live :default 2 :min 0.01 :max 50 :unit "Hz"}
+             :amount {:kind :live :default 0.2 :min -1 :max 1}}
+    ;; One Process() per sub-block of bn samples: the phase advances bn steps.
+    :mod "{m}.SetFreq({rate} * float(bn)); {out} = {m}.Process();"}
+
+   :env
+   {:doc "Envelope modulator (ADSR on the note gate, 0..1) moving its :to param"
+    :role :mod
+    :class "daisysp::Adsr"
+    :init "{m}.Init({sr});"
+    :params {:attack {:kind :live :default 0.01 :min 0.0005 :max 10 :unit "s"}
+             :decay {:kind :live :default 0.3 :min 0.001 :max 10 :unit "s"}
+             :sustain {:kind :live :default 0.3 :min 0 :max 1}
+             :release {:kind :live :default 0.3 :min 0.001 :max 10 :unit "s"}
+             :amount {:kind :live :default 0.4 :min -1 :max 1}}
+    :block {:attack "{m}.SetAttackTime({v});"
+            :decay "{m}.SetDecayTime({v});"
+            :sustain "{m}.SetSustainLevel({v});"
+            :release "{m}.SetReleaseTime({v});"}
+    :prelude "if({trig}) {m}.Retrigger(false);"
+    :mod "for(int j = 0; j < bn; ++j) {out} = {m}.Process({gate});"}
 
    :limiter
    {:doc "Output limiter (per block); keep last"

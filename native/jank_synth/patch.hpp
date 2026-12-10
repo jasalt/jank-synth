@@ -16,6 +16,22 @@ namespace jsynth
   constexpr int max_voices = 16;
   constexpr int note_stride = 4;
 
+  // Modulation (generated code): move v by d (-1..1 per modulator, summed)
+  // of the param's range, in the same linear or log space as its slider.
+  inline float mod_lin(float v, float lo, float hi, float d)
+  {
+    v += d * (hi - lo);
+    return v < lo ? lo : (v > hi ? hi : v);
+  }
+  inline float mod_log(float v, float lo, float hi, float d)
+  {
+    v *= powf(hi / lo, d);
+    return v < lo ? lo : (v > hi ? hi : v);
+  }
+  // Generated code renders in sub-blocks of this many samples; modulators
+  // and per-block setters update once per sub-block.
+  constexpr int mod_block = 32;
+
   struct patch
   {
     virtual ~patch() = default;
