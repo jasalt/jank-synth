@@ -6,6 +6,9 @@
 // exports CPATH=native:vendor/DaisySP/Source so these resolve there too.
 #include <daisysp.h>
 
+#include <memory>
+#include <vector>
+
 namespace jsynth
 {
   constexpr int max_params = 512;
@@ -58,6 +61,25 @@ namespace jsynth
   // default-initialised patches started with garbage (a string playing
   // before any note). Generated patches declare no constructor, so value
   // initialisation zeroes the whole object, members included, first.
+  // ---- samples (samples.cpp) -------------------------------------------------
+  // Named mono buffers at the engine rate. A generated patch keeps a
+  // sample_ref member, so a sample replaced or reloaded while a patch plays
+  // stays alive until that patch is freed (on the control thread).
+  // Buffers carry a padding tail (samples.cpp); sample_length excludes it.
+  using sample_ref = std::shared_ptr<std::vector<float>>;
+  sample_ref sample_get(char const *name); // unknown name: a silent buffer
+  int sample_length(sample_ref const &s);
+  bool sample_known(char const *name);
+  char const *sample_names(); // "\n"-separated
+  char const *sample_error();
+  void sample_put(char const *name, std::vector<float> data);
+  bool sample_tone(char const *name, double hz, double seconds, double sr);
+  bool sample_load_wav(char const *name, char const *path, double target_sr);
+  bool sample_save_wav(char const *name, char const *path, double sr);
+  // Newline-separated names of regular files in dir ("" if missing). For
+  // jank, which has no file-seq.
+  char const *list_dir(char const *dir);
+
   template <typename T>
   patch *construct()
   {
