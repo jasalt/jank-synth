@@ -18,7 +18,8 @@
             [jank-synth.core :as synth]
             [jank-synth.engine :as e]
             [jank-synth.nodes :as nodes]
-            [jank-synth.presets :as presets])
+            [jank-synth.presets :as presets]
+            [jank-synth.seq :as seq])
   (:include "jank_qt/native.hpp" "cmath" "QScrollArea"))
 
 ;; :error last error, :octave keyboard octave, :held {key note} held,
@@ -196,6 +197,67 @@
         (for [n ns] (node-panel n))])
      [:QWidget {:key "spacer" :stretch 1}]]))
 
+;; ---- sequencer grid (declarative) ---------------------------------------------
+
+;; The editor's pattern: 4 tracks x 16 steps, each track a note on its own
+;; voice. Cells are toggled in the grid; :playing? mirrors the engine.
+(defonce grid (atom {:bpm 120 :playing? false
+                     :rows [{:note 36 :on #{0 4 8 12}}
+                            {:note 48 :on #{}}
+                            {:note 55 :on #{}}
+                            {:note 60 :on #{}}]}))
+
+(defn grid->pattern
+  "Editor grid -> seq pattern; track i plays voice i."
+  [{:keys [bpm rows]}]
+  {:bpm bpm :steps 16
+   :tracks (vec (map-indexed (fn [i {:keys [note on]}]
+                               {:voice i :notes (mapv #(when (on %) note) (range 16))})
+                             rows))})
+
+(defn- sync-seq!
+  "Push the grid to the engine; play or stop to match."
+  []
+  (let [g @grid]
+    (report! #(do (seq/load! (grid->pattern g))
+                  (if (:playing? g) (seq/play!) (seq/stop!))))))
+
+(defn seq-view []
+  (let [{:keys [bpm playing? rows]} @grid
+        voices (synth/voice-count)]
+    [:QWidget {:layout [:vbox {:spacing 2 :margins 0}]}
+     [:QWidget {:key "controls" :layout [:hbox {:margins 0}]}
+      [:QPushButton {:text (if playing? "Stop" "Play") :object-name "seq-play"
+                     :maximum-size {:width 80 :height 30}
+                     :on {:clicked (fn [] (swap! grid update :playing? not) (sync-seq!))}}]
+      [:QLabel {:text "BPM"}]
+      [:QSpinBox {:object-name "seq-bpm" :minimum 30 :maximum 300 :value bpm
+                  :on {:value-changed (fn [b] (when (not= b (:bpm @grid))
+                                                (swap! grid assoc :bpm b) (sync-seq!)))}}]
+      [:QLabel {:key "hint" :stretch 1
+                :text (if (< voices (count rows))
+                        (str "Rows play voices 0–" (dec (count rows)) "; this patch has "
+                             voices ". Set Voices to " (count rows) ".")
+                        "Each row plays its own voice.")}]]
+     (for [[r {:keys [note on]}] (map-indexed vector rows)]
+       [:QWidget {:key (str "row" r) :layout [:hbox {:margins 0 :spacing 1}]}
+        [:QSpinBox {:object-name (str "seq-note-" r) :minimum 0 :maximum 127 :value note
+                    :tool-tip "MIDI note" :maximum-size {:width 60 :height 24}
+                    :on {:value-changed (fn [n] (when (not= n (get-in @grid [:rows r :note]))
+                                                  (swap! grid assoc-in [:rows r :note] n) (sync-seq!)))}}]
+        (for [st (range 16)]
+          [:QPushButton {:key (str st) :checkable true :checked (contains? on st)
+                         :object-name (str "seq-" r "-" st)
+                         :maximum-size {:width 26 :height 22}
+                         :style-sheet (str "QPushButton:checked { background: #3cb371; color: black }"
+                                           (when (zero? (mod st 4)) " QPushButton { font-weight: bold }"))
+                         :text (if (zero? (mod st 4)) (str (inc (quot st 4))) "")
+                         :on {:clicked (fn []
+                                         (swap! grid update-in [:rows r :on]
+                                                #(if (% st) (disj % st) (conj % st)))
+                                         (sync-seq!))}}])
+        [:QWidget {:key "pad" :stretch 1}]])]))
+
 ;; ---- scope and keyboard ------------------------------------------------------
 
 (defn draw-scope [_id w h]
@@ -305,6 +367,7 @@
         add (qt/make :QPushButton {:text "Add" :object-name "add"} bar)
         show-src (qt/make :QCheckBox {:text "C++" :object-name "show-source"} bar)
         scope (paint/make #'draw-scope {:object-name "scope" :minimum-size {:width 600 :height 150}} win)
+        seq-mount (ui/mount! win #'seq-view {:watch [grid synth/state]})
         area (qt/make :QScrollArea {:object-name "nodes" :widget-resizable true} win)
         source (qt/make :QPlainTextEdit {:object-name "source" :read-only true :visible false
                                          :minimum-size {:width 600 :height 220}
@@ -317,7 +380,9 @@
     (set-scroll-widget! area (ui/root mount))
     (refresh-presets! preset-box nil)
     (fill-types! types)
-    (reset! windows {:win win :mount mount :error-label error-label :presets preset-box})
+    (reset! windows {:win win :mount mount :seq-mount seq-mount
+                     :error-label error-label :presets preset-box})
+    (sync-seq!)
     (qt/on! load :clicked
             (fn [] (let [nm (qt/get preset-box :current-text)]
                       (report! #(synth/load-patch! (presets/load-preset nm)))

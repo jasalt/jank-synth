@@ -7,6 +7,7 @@
             [jank-synth.core :as synth]
             [jank-synth.engine :as e]
             [jank-synth.presets :as presets]
+            [jank-synth.seq :as seq]
             [jank-synth.ui :as ui])
   (:include "jank_qt/native.hpp" "QPixmap" "QAbstractButton" "QKeyEvent" "QApplication" "cstdlib"))
 
@@ -148,6 +149,20 @@ inline bool save(long long id, char const *path) {
           ;; C++ view.
           #(qt/set! (find "show-source") :checked true)
           #(check "source shown" (re-find #"LadderFilter" (str (qt/get (find "source") :plain-text))))
+          ;; Sequencer grid: toggle a cell, play, stop.
+          #(do (check "grid cell reflects pattern" (qt/get (find "seq-0-4") :checked))
+               (click! (find "seq-1-2")))
+          #(do (check "cell toggled on" (contains? (get-in @ui/grid [:rows 1 :on]) 2))
+               (check "pattern track 1 step 2"
+                      (= 48 (get-in (ui/grid->pattern @ui/grid) [:tracks 1 :notes 2])))
+               (click! (find "seq-play")))
+          #(do (check "playing" (seq/playing?))
+               (check "button says Stop" (= "Stop" (qt/get (find "seq-play") :text))))
+          #(check "steps advance on the null driver" (pos? (e/seq-steps-played)))
+          #(do (click! (find "seq-play"))
+               (click! (find "seq-1-2")))
+          #(do (check "stopped" (not (seq/playing?)))
+               (check "cell toggled off" (not (contains? (get-in @ui/grid [:rows 1 :on]) 2))))
           #(check "screenshot" (cpp/jsynth_editor_test.save (cpp/cast cpp/long @win) "target/editor.png"))
           #(check "no xruns" (zero? (:xruns (e/stats)))))))
       {:on-error :quit})
