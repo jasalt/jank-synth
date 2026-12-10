@@ -240,3 +240,8 @@ fails with "node must be [:Class props? & children]". Return a seq (`list`,
 `compile/generate` takes the struct name as `name`; a later `(name k)`
 inside it called the string ("Invalid call to `persistent_string` with
 `1` args"). Use `clojure.core/name` there.
+
+### jank regexes are ECMAScript (std::regex)
+
+No inline flags: `#"(?i:wav)"` is a parse error ("Invalid '(?...)'
+zero-width assertion"). Spell case-insensitivity out (`[wW][aA][vV]`).
