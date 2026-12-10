@@ -342,3 +342,17 @@ the `.vst3`). Getting it to build took three tries:
 The validator passes all 47 tests on the exported grains, split and
 pluck plugins. The wrapper exposes ~2100 extra "MIDI/controller" params
 (VST3 has no MIDI CC events) next to the patch's own.
+
+## Pitch bend and mod wheel
+
+Both are global, not per voice, so they live in two slots after the
+param banks (508 bend in semitones, 509 wheel 0..1; the banks shrank
+from 224 to 222 live params to make room). The generated voice code
+scales `pitch` by `exp2f(bend / 12)` once per block, so every
+pitch-following node (oscillators, physical models, the resonators, key
+tracking) bends with no per-node work, and `{wheel}` is a template
+variable like `{vel}`, used by the `:wheel` modulator. The CLAP wrapper
+writes the same slots from MIDI pitch bend and CC 1, and the export test
+sends them as raw MIDI to the plugin while the engine gets
+`bend!`/`wheel!`; outputs match to 1e-5, and stubbing the plugin's bend
+handling makes the test fail.

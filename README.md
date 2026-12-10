@@ -15,7 +15,7 @@ for jank.
 
 **Status: prototype (milestones M0–M3 and CLAP export from M4 of
 [PLAN.md](PLAN.md)).** Patches are jank data compiled to C++ at runtime. A
-patch editor, polyphony, 30 node types, parallel paths, modulation, a granular player,
+patch editor, polyphony, 31 node types, parallel paths, modulation, a granular player,
 MIDI input, a step sequencer, CLAP plugin export, presets,
 undo and a computer-keyboard piano work and are tested headless. Tested on
 Fedora 44 with PipeWire. See [TODO.md](TODO.md).
@@ -207,6 +207,7 @@ Modulators (`:mod`):
 | `:lfo` | `:to [node param]`, `:shape` sine/triangle/saw/square, `:rate`, `:amount` |
 | `:env` | `:to [node param]`, `:attack`, `:decay`, `:sustain`, `:release`, `:amount`; follows the note gate |
 | `:velocity` | `:to`, `:amount`; 0 to 1 with note velocity |
+| `:wheel` | `:to`, `:amount`; the mod wheel, 0 to 1 |
 | `:keytrack` | `:to`, `:amount`; 0 at C4, ±1 five octaves away (one octave = 0.2) |
 
 ```clojure
@@ -268,8 +269,12 @@ REPL:
 (midi/learn! :svf :cutoff 74)   ; CC 74 sweeps the filter, log-scaled
 ```
 
-CC 123 releases every note. Pitch bend and program change reach handlers
-registered with `midi/on-event!`. Without `/dev/snd/seq` (some containers)
+Pitch bend bends every voice, ±2 semitones by default
+(`(swap! midi/config assoc :bend-range 12)` for an octave). The mod wheel
+(CC 1) drives `:wheel` modulators. From code, use `(synth/bend! semitones)`
+and `(synth/wheel! 0..1)`. CC 123 releases every note. Program change and
+everything else reach handlers registered with `midi/on-event!`. Exported
+plugins handle bend and the mod wheel the same way. Without `/dev/snd/seq` (some containers)
 the editor runs without MIDI and says so in the status line.
 
 ## Export as a CLAP plugin

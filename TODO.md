@@ -80,7 +80,8 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
       (`:of` up to 4); editor input/mix rows; plain chains generate the
       same code as before
 - [x] modulation sources: velocity, key tracking
-- [ ] modulation sources: MIDI mod wheel / CC as a modulator
+- [x] modulation sources: mod wheel (`:wheel`, CC 1); pitch bend on every
+      voice (controller slots 508/509 after the banks; engine and plugin)
 - [x] more DaisySP blocks: fm, string, modal, kick, snare, hihat; chorus,
       flanger, phaser, tremolo, wavefolder, bitcrusher
 - [x] resonator / Karplus-Strong as processors (excited by the chain input;
@@ -91,7 +92,8 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 - [x] MIDI input (ALSA sequencer client in libjanksynth, `jank-synth.midi`
       pump!/learn!, editor pumps per tick; tested with injected events.
       Untested against a real device: the sandbox has no /dev/snd/seq)
-- [ ] MIDI: pitch bend and mod wheel routed into patches; learn from the UI
+- [x] MIDI: pitch bend and mod wheel routed into patches
+- [ ] MIDI learn from the UI
 - [x] granular player on a loaded WAV (samples in libjanksynth as
       shared_ptr buffers patches hold; samples/ dir loaded by the editor)
 - [ ] sample loading in the background (jank-qt task/start!) for long files
