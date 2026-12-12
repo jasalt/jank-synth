@@ -6,7 +6,7 @@ Clojure dialect on LLVM. jank generates C++ that wires
 in-process with `cpp/raw` and swaps it into the running audio callback without
 a dropout. The audio thread runs only compiled C++. Everything else (patches,
 UI, parameters) can be edited from the REPL while sound plays. The UI is built
-with **[jank-qt](https://github.com/jasalt/jank-qt)**, Qt 6 Widgets bindings
+with **[jank-qt](https://github.com/jasalt/cljn-qt)** (repo `cljn-qt`), Qt 6 Widgets bindings
 for jank.
 
 
@@ -31,7 +31,7 @@ Fedora 44 with PipeWire. See [TODO.md](TODO.md).
 | Dependency | Where | Used for |
 |---|---|---|
 | [jank](https://github.com/jank-lang/jank) | sibling checkout `../jank` | The compiler. devenv builds it from source (`devenv.yaml` input), so the first `devenv shell` takes a long time |
-| **[jank-qt](https://github.com/jasalt/jank-qt)** | sibling checkout `../jank-qt` | The Qt UI (`jank-qt.core`, `jank-qt.paint`, `jank-qt.native`). Loaded from source via `--module-path`; override the location with `JANK_QT_SRC=/path/to/jank-qt/src` |
+| **[jank-qt](https://github.com/jasalt/cljn-qt)** (repo `cljn-qt`) | sibling checkout `../cljn-qt` | The Qt UI (`jank-qt.core`, `jank-qt.paint`, `jank-qt.native`). Loaded from source via `--module-path`; override the location with `JANK_QT_SRC=/path/to/cljn-qt/src` |
 | [DaisySP](https://github.com/electro-smith/DaisySP) | git submodule `vendor/DaisySP` | DSP blocks, built into `target/libdaisysp.so` |
 | PortAudio, Qt 6 | devenv shell | Audio output, widgets |
 
@@ -40,13 +40,13 @@ Clone all three repositories side by side:
 ```sh
 mkdir jank-work && cd jank-work
 git clone --recurse-submodules https://github.com/jank-lang/jank.git
-git clone https://github.com/jasalt/jank-qt.git
+git clone https://github.com/jasalt/cljn-qt.git
 git clone --recurse-submodules https://github.com/jasalt/jank-synth.git
 cd jank-synth
 devenv shell            # first time: builds jank
 ```
 
-Tested with jank `main` at `15a4be957` and jank-qt at `1fdd518` (2026-12). jank is pre-alpha; other
+Tested with jank `main` at `15a4be957` and cljn-qt at `1fdd518` (2026-12). jank is pre-alpha; other
 revisions may break things (see [docs/gotchas.md](docs/gotchas.md)).
 
 If you cloned without `--recurse-submodules`, run

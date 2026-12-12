@@ -1,4 +1,4 @@
-# Same nixpkgs revision as ../jank/flake.lock (and ../jank-qt): Qt, PortAudio,
+# Same nixpkgs revision as ../jank/flake.lock (and ../cljn-qt): Qt, PortAudio,
 # DaisySP and jank then share one glibc, so jank's JIT loads them directly.
 inputs:
   nixpkgs:

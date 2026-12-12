@@ -1,7 +1,7 @@
 # Gotchas
 
 Problems hit while building jank-synth, with what to do instead. jank-qt's
-[jank-gotchas.md](../../jank-qt/docs/jank-gotchas.md) covers more general
+[jank-gotchas.md](../../cljn-qt/docs/jank-gotchas.md) covers more general
 jank behaviour (`catch :default`, `format`, `cpp/new`, …). Measurements and
 background are in [findings.md](findings.md).
 

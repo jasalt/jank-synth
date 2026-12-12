@@ -7,7 +7,7 @@ if [[ -z ${JQT_NIX_ENV:-} ]]; then
 fi
 JANK=${JANK:-jank}
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-qt_src=${JANK_QT_SRC:-$root/../jank-qt/src}
+qt_src=${JANK_QT_SRC:-$root/../cljn-qt/src}
 
 # target/libdaisysp.so: DaisySP's own CMake builds a static library; the JIT
 # needs a shared one. Rebuilt when any DaisySP source is newer.
