@@ -1,7 +1,7 @@
 # Gotchas
 
 Problems hit while building jank-synth, with what to do instead. cljn-qt's
-[jank-gotchas.md](../../cljn-qt/docs/jank-gotchas.md) covers more general
+[clojurenative-gotchas.md](../../cljn-qt/docs/clojurenative-gotchas.md) covers more general
 jank behaviour (`catch :default`, `format`, `cpp/new`, …). Measurements and
 background are in [findings.md](findings.md).
 

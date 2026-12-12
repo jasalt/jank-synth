@@ -168,8 +168,8 @@ Using cljn-qt (`ui/mount!` from the patch atom):
 - **C++ names can't be redefined:** every compile gets a fresh struct name.
 - A macro can't declare C++ with `cpp/raw` and use it in the same expansion;
   emit declarations and uses as separate top-level forms or dispatch at
-  runtime (`../cljn-qt/docs/jank-gotchas.md`).
-- Read `../cljn-qt/docs/jank-gotchas.md` and `jank-issues.md` before writing
+  runtime (`../cljn-qt/docs/clojurenative-gotchas.md`).
+- Read `../cljn-qt/docs/clojurenative-gotchas.md` and `clojurenative-issues.md` before writing
   jank: `catch :default` doesn't bind, `format` uses `{}`, `cpp/new` allocates
   on the GC heap, Qt macros break closures capturing `signals`/`slots`/`emit`.
 - cljn-qt threading rules: `../cljn-qt/docs/qt-api/threads.md` (GUI thread owns
