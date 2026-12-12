@@ -30,7 +30,7 @@ Fedora 44 with PipeWire. See [TODO.md](TODO.md).
 
 | Dependency | Where | Used for |
 |---|---|---|
-| [jank](https://github.com/jank-lang/jank) | sibling checkout `../jank` | The compiler. devenv builds it from source (`devenv.yaml` input), so the first `devenv shell` takes a long time |
+| [ClojureNative](https://github.com/clojurenative/clojurenative) (formerly jank) | sibling checkout `../clojurenative` | The compiler. devenv builds it from source (`devenv.yaml` input), so the first `devenv shell` takes a long time |
 | **[cljn-qt](https://github.com/jasalt/cljn-qt)** | sibling checkout `../cljn-qt` | The Qt UI (`cljn-qt.core`, `cljn-qt.paint`, `cljn-qt.native`). Loaded from source via `--module-path`; override the location with `CLJN_QT_SRC=/path/to/cljn-qt/src` |
 | [DaisySP](https://github.com/electro-smith/DaisySP) | git submodule `vendor/DaisySP` | DSP blocks, built into `target/libdaisysp.so` |
 | PortAudio, Qt 6 | devenv shell | Audio output, widgets |
@@ -39,7 +39,7 @@ Clone all three repositories side by side:
 
 ```sh
 mkdir jank-work && cd jank-work
-git clone --recurse-submodules https://github.com/jank-lang/jank.git
+git clone --recurse-submodules https://github.com/clojurenative/clojurenative.git
 git clone https://github.com/jasalt/cljn-qt.git
 git clone --recurse-submodules https://github.com/jasalt/jank-synth.git
 cd jank-synth
