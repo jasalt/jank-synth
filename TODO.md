@@ -11,7 +11,7 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
   state in `defonce` atoms, handlers passed as vars (`#'view`) so
   redefinition takes effect live.
 - Showcase jank C++ interop: generated C++ compiled in-process with
-  `cpp/raw`, DaisySP called directly, jank-qt UI on top.
+  `cpp/raw`, DaisySP called directly, cljn-qt UI on top.
 - Mix performance and interactivity: the audio thread runs only compiled
   C++; everything else (patches, UI, nodes) is editable from the REPL while
   sound plays.
@@ -19,7 +19,7 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 
 ## Environment
 
-- [x] devenv like ../jank-qt (`devenv.nix`, `devenv.yaml`, same nixpkgs pin
+- [x] devenv like ../cljn-qt (`devenv.nix`, `devenv.yaml`, same nixpkgs pin
       and `../jank` input) plus PortAudio and clang
 - [x] `scripts/env.sh`, `dev`, `build.sh`, `run`; builds `target/libdaisysp.so`
 - [x] DaisySP submodule in `vendor/DaisySP` (LGPL submodule not initialised)
@@ -55,7 +55,7 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 ## M2: Qt UI
 
 - [x] editor (`./run editor`, `./dev editor`): node panels as a
-      `jank-qt.ui` view of the patch, sliders (live) and buttons (static)
+      `cljn-qt.ui` view of the patch, sliders (live) and buttons (static)
       from the catalogue, add/move/remove, scope, stats, errors, C++ view
 - [x] computer keyboard as piano
 - [x] presets as EDN in `patches/` (load/save/list/delete), undo/redo with
@@ -101,7 +101,7 @@ Gotchas: [docs/gotchas.md](docs/gotchas.md).
 - [x] save CC mappings (midi.edn, saved on change, loaded at editor start)
 - [x] granular player on a loaded WAV (samples in libjanksynth as
       shared_ptr buffers patches hold; samples/ dir loaded by the editor)
-- [x] sample loading in the background (jank-qt task/start!; status line shows progress, patch reloads when done)
+- [x] sample loading in the background (cljn-qt task/start!; status line shows progress, patch reloads when done)
 
 ## M4
 

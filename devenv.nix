@@ -18,7 +18,7 @@ in
   ];
 
   env = {
-    # Same flag name as jank-qt: one glibc, no host-binary patching needed.
+    # Same flag name as cljn-qt: one glibc, no host-binary patching needed.
     JQT_NIX_ENV = "1";
     JANK = "${jank}/bin/jank";
     # Host ALSA config (Fedora: /etc/alsa/conf.d/*pipewire*) routes the

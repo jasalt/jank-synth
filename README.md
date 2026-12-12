@@ -6,7 +6,7 @@ Clojure dialect on LLVM. jank generates C++ that wires
 in-process with `cpp/raw` and swaps it into the running audio callback without
 a dropout. The audio thread runs only compiled C++. Everything else (patches,
 UI, parameters) can be edited from the REPL while sound plays. The UI is built
-with **[jank-qt](https://github.com/jasalt/cljn-qt)** (repo `cljn-qt`), Qt 6 Widgets bindings
+with **[cljn-qt](https://github.com/jasalt/cljn-qt)**, Qt 6 Widgets bindings
 for jank.
 
 
@@ -31,7 +31,7 @@ Fedora 44 with PipeWire. See [TODO.md](TODO.md).
 | Dependency | Where | Used for |
 |---|---|---|
 | [jank](https://github.com/jank-lang/jank) | sibling checkout `../jank` | The compiler. devenv builds it from source (`devenv.yaml` input), so the first `devenv shell` takes a long time |
-| **[jank-qt](https://github.com/jasalt/cljn-qt)** (repo `cljn-qt`) | sibling checkout `../cljn-qt` | The Qt UI (`jank-qt.core`, `jank-qt.paint`, `jank-qt.native`). Loaded from source via `--module-path`; override the location with `JANK_QT_SRC=/path/to/cljn-qt/src` |
+| **[cljn-qt](https://github.com/jasalt/cljn-qt)** | sibling checkout `../cljn-qt` | The Qt UI (`cljn-qt.core`, `cljn-qt.paint`, `cljn-qt.native`). Loaded from source via `--module-path`; override the location with `CLJN_QT_SRC=/path/to/cljn-qt/src` |
 | [DaisySP](https://github.com/electro-smith/DaisySP) | git submodule `vendor/DaisySP` | DSP blocks, built into `target/libdaisysp.so` |
 | PortAudio, Qt 6 | devenv shell | Audio output, widgets |
 
@@ -46,7 +46,7 @@ cd jank-synth
 devenv shell            # first time: builds jank
 ```
 
-Tested with jank `main` at `15a4be957` and cljn-qt at `1fdd518` (2026-12). jank is pre-alpha; other
+Tested with jank `main` at `15a4be957` and cljn-qt at `f12279d` (2026-12). jank is pre-alpha; other
 revisions may break things (see [docs/gotchas.md](docs/gotchas.md)).
 
 If you cloned without `--recurse-submodules`, run
@@ -446,7 +446,7 @@ scope ◄── ring buffer ◄── PortAudio callback (C++ only) ◄───
   recompile, so the patch fading out keeps reading its own values.
 - **`src/jank_synth/core.jank`**: `load-patch!`, `set!`, notes and voice
   allocation, undo/redo, and a cache of compiled structures.
-- **`src/jank_synth/ui.jank`**: the editor. Node panels are a `jank-qt.ui`
+- **`src/jank_synth/ui.jank`**: the editor. Node panels are a `cljn-qt.ui`
   view of the patch atom.
 - **`src/jank_synth/presets.jank`**: EDN presets in `patches/`.
 

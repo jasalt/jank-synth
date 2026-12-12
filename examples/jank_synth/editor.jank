@@ -5,7 +5,7 @@
    ./dev editor              JIT with nREPL
 
    Driver from JSYNTH_DRIVER (default auto)."
-  (:require [jank-qt.core :as qt]
+  (:require [cljn-qt.core :as qt]
             [jank-synth.core :as synth]
             [jank-synth.engine :as e]
             [jank-synth.presets :as presets]

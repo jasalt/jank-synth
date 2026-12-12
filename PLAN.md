@@ -4,10 +4,10 @@ A live-programmable synthesizer in jank. Patches are jank data. jank turns a
 patch into C++ that wires [DaisySP](https://github.com/electro-smith/DaisySP)
 blocks, compiles it inside the running process with `cpp/raw`, and swaps it
 into the audio callback while sound keeps playing. A Qt UI built on
-[jank-qt](../jank-qt) shows the patch, generated controls, a scope and a
+[cljn-qt](../cljn-qt) shows the patch, generated controls, a scope and a
 spectrum. The same generated C++ later becomes a CLAP plugin.
 
-This file was written in the jank-qt repo; the project lives in the sibling
+This file was written in the cljn-qt repo; the project lives in the sibling
 directory `../jank-daisysp/`.
 
 ## Why this demo
@@ -29,9 +29,9 @@ It shows what jank does that Python/PySide can't do easily:
 |---|---|---|
 | DSP library | DaisySP (MIT), git submodule in `vendor/DaisySP` | Self-contained blocks (`Init(sr)`, `Process()`), no allocation, no global state, no files, no exceptions: fits live swapping and plugins |
 | Avoid | `DaisySP-LGPL` submodule (e.g. `ReverbSc`) | Keeps everything MIT |
-| Not chosen | STK (global sample rate, `rawwaves/` files, exceptions, allocation), libfaust (bundles its own LLVM next to jank's), 64klang (interpreted graph, single global engine) | See the comparison in the jank-qt session; Faust as a C++ *generator* may come later |
+| Not chosen | STK (global sample rate, `rawwaves/` files, exceptions, allocation), libfaust (bundles its own LLVM next to jank's), 64klang (interpreted graph, single global engine) | See the comparison in the cljn-qt session; Faust as a C++ *generator* may come later |
 | Audio I/O | PortAudio (installed: `portaudio-2.0` 19) | Simple callback API; keeps Qt Multimedia out |
-| UI | jank-qt, used from `../jank-qt/src` | Qt never touches audio |
+| UI | cljn-qt, used from `../cljn-qt/src` | Qt never touches audio |
 | Plugin format | CLAP first, VST3/AU via clap-wrapper | Plain C ABI, easy to generate |
 
 ## Architecture
@@ -66,7 +66,7 @@ Qt UI (GUI thread) ──► patch atom ──► compile.jank ──► C++ sou
 ```
 jank-daisysp/
   PLAN.md                     # this file
-  dev, build.sh, run          # adapted from jank-qt (see below)
+  dev, build.sh, run          # adapted from cljn-qt (see below)
   vendor/DaisySP              # submodule, built as a shared library
   native/engine.hpp           # audio engine, ring buffers, swap, params
   src/jank_daisysp/
@@ -82,20 +82,20 @@ jank-daisysp/
 
 ## Build setup
 
-Copy the approach of `../jank-qt/dev`, `build.sh` and `run`:
+Copy the approach of `../cljn-qt/dev`, `build.sh` and `run`:
 
-- jank flags: `-I src -I native -I ../jank-qt/src`,
-  `--module-path src:examples:test:../jank-qt/src`.
+- jank flags: `-I src -I native -I ../cljn-qt/src`,
+  `--module-path src:examples:test:../cljn-qt/src`.
 - Qt flags from `pkg-config --cflags --libs Qt6Widgets`, PortAudio from
   `pkg-config portaudio-2.0`.
 - DaisySP: its CMake builds a **static** library. Build a shared
   `target/libdaisysp.so` instead (compile `vendor/DaisySP/Source/**/*.cpp` with
   `-fPIC -O2 -shared`), then pass `-I vendor/DaisySP/Source -L target -ldaisysp`.
   JIT needs the `.so` (check `LD_LIBRARY_PATH`/rpath).
-- Keep jank-qt's Nix/system-loader workaround from its `build.sh` (the
+- Keep cljn-qt's Nix/system-loader workaround from its `build.sh` (the
   `target/jank-sys` wrapper) if jank is the Nix build.
 - `./dev <name>` runs `jank-daisysp.dev-<name>` in JIT mode with nREPL, as
-  jank-qt's `examples/jank_qt/dev_counter.jank` does
+  cljn-qt's `examples/cljn_qt/dev_counter.jank` does
   (`(reset! qt/nrepl-start nrepl/background-main)`).
 
 ## Milestones
@@ -127,7 +127,7 @@ Stop and revise the plan if 1 or 2 fail.
 
 ### M2: Qt UI
 
-Using jank-qt (`ui/mount!` from the patch atom):
+Using cljn-qt (`ui/mount!` from the patch atom):
 
 - Patch view: node list, add/remove/reorder, type and parameter editors.
 - Controls generated from the catalogue: `QDial`/`QSlider`/`QDoubleSpinBox`;
@@ -149,7 +149,7 @@ Using jank-qt (`ui/mount!` from the patch atom):
   `KarplusString`.
 - Effects: `Wavefolder`, `Chorus`, `Flanger`, `Phaser`, `DelayLine`.
 - Granular: `GranularPlayer` on a WAV loaded off the audio thread
-  (jank-qt `task/start!`).
+  (cljn-qt `task/start!`).
 - MIDI input (ALSA or RtMidi).
 
 ### M4: CLAP export
@@ -168,11 +168,11 @@ Using jank-qt (`ui/mount!` from the patch atom):
 - **C++ names can't be redefined:** every compile gets a fresh struct name.
 - A macro can't declare C++ with `cpp/raw` and use it in the same expansion;
   emit declarations and uses as separate top-level forms or dispatch at
-  runtime (`../jank-qt/docs/jank-gotchas.md`).
-- Read `../jank-qt/docs/jank-gotchas.md` and `jank-issues.md` before writing
+  runtime (`../cljn-qt/docs/jank-gotchas.md`).
+- Read `../cljn-qt/docs/jank-gotchas.md` and `jank-issues.md` before writing
   jank: `catch :default` doesn't bind, `format` uses `{}`, `cpp/new` allocates
   on the GC heap, Qt macros break closures capturing `signals`/`slots`/`emit`.
-- jank-qt threading rules: `../jank-qt/docs/qt-api/threads.md` (GUI thread owns
+- cljn-qt threading rules: `../cljn-qt/docs/qt-api/threads.md` (GUI thread owns
   Qt objects; `later!`/`gui` to hand back results).
 - DaisySP is `float`-based; most blocks need `Init(sample_rate)` before use and
   some have fixed compile-time buffer sizes (`DelayLine<float, N>`).

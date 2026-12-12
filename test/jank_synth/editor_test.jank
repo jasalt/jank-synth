@@ -3,7 +3,7 @@
    sliders write live params without recompiling, static buttons recompile,
    add/move/remove edit the patch, the keyboard plays notes, presets load,
    undo works, and errors show. Screenshot to target/editor.png."
-  (:require [jank-qt.core :as qt]
+  (:require [cljn-qt.core :as qt]
             [jank-synth.core :as synth]
             [jank-synth.engine :as e]
             [jank-synth.midi :as midi]
@@ -12,7 +12,7 @@
             [jank-synth.nodes :as nodes]
             [jank-synth.seq :as seq]
             [jank-synth.ui :as ui])
-  (:include "jank_synth/patch.hpp" "jank_qt/native.hpp" "QPixmap" "QAbstractButton" "QKeyEvent" "QApplication" "cstdlib" "thread" "chrono"))
+  (:include "jank_synth/patch.hpp" "cljn_qt/native.hpp" "QPixmap" "QAbstractButton" "QKeyEvent" "QApplication" "cstdlib" "thread" "chrono"))
 
 (cpp/raw "namespace jsynth_editor_test {
 inline void wait_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }

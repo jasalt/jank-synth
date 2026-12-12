@@ -111,8 +111,8 @@ one implementation for the editor and one for the plugin's atomics.
    followed by our own `-fPIC` build might work; it hasn't been tried. The
    runtime archive `libjank-static-runtime.a` (29 MB) has no such
    relocations.
-2. **The static runtime is untested with jank-qt.** The runtime without
-   LLVM is the static one, but the editor uses the dynamic one. jank-qt's
+2. **The static runtime is untested with cljn-qt.** The runtime without
+   LLVM is the static one, but the editor uses the dynamic one. cljn-qt's
    `cpp/raw` expands at compile time, which should work ahead of time, but
    nobody has checked.
 3. **Event loop.** `qt/run!` takes over the calling thread. `qt/start!`
@@ -128,7 +128,7 @@ one implementation for the editor and one for the plugin's atomics.
 The binary would be large: the runtime archive (29 MB before linking)
 plus Qt (about 33 MB).
 
-**Suggested first step if pursued:** a jank-qt window with one slider and
+**Suggested first step if pursued:** a cljn-qt window with one slider and
 the scope, built into a `.clap` with `-fPIC`, opened by a test host under
 Xvfb. Only if that works, start the `ui.jank` split.
 

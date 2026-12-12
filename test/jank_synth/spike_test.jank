@@ -2,10 +2,10 @@
   "Spike UI, offscreen with the null driver: controls write params, the
    waveform combo recompiles and swaps, the scope paints the signal, and a
    screenshot goes to target/spike.png."
-  (:require [jank-qt.core :as qt]
+  (:require [cljn-qt.core :as qt]
             [jank-synth.engine :as e]
             [jank-synth.spike :as spike])
-  (:include "jank_qt/native.hpp" "QImage" "QPixmap"))
+  (:include "cljn_qt/native.hpp" "QImage" "QPixmap"))
 
 (cpp/raw "namespace jsynth_spike_test {
 inline bool save(long long id, char const *path) {

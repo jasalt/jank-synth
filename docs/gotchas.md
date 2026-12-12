@@ -1,6 +1,6 @@
 # Gotchas
 
-Problems hit while building jank-synth, with what to do instead. jank-qt's
+Problems hit while building jank-synth, with what to do instead. cljn-qt's
 [jank-gotchas.md](../../cljn-qt/docs/jank-gotchas.md) covers more general
 jank behaviour (`catch :default`, `format`, `cpp/new`, …). Measurements and
 background are in [findings.md](findings.md).
@@ -53,7 +53,7 @@ plain function pointer, and a lambda returning `T*` doesn't convert to it.
 ### Qt macros clash with ordinary identifiers in headers
 
 A member named `slots` in `engine.hpp` compiled in AOT but failed in
-`./dev spike`, where jank-qt's Qt headers were included first:
+`./dev spike`, where cljn-qt's Qt headers were included first:
 
 ```
 engine.hpp:33:17: error: structured binding declaration not permitted in this context
@@ -78,10 +78,10 @@ doesn't set every member. `new T` leaves those as garbage; `new T()` on a
 struct without a user-declared constructor zeroes it first. Generated
 patches are created with `new T()` (`patch.hpp`).
 
-### A namespace using `jank-qt.native/with` must include its header
+### A namespace using `cljn-qt.native/with` must include its header
 
 `(n/with [c QComboBox id] …)` expands to `cpp/jqt.as.…` calls. Without
-`"jank_qt/native.hpp"` in the *calling* ns's `:include`, analysis fails with
+`"cljn_qt/native.hpp"` in the *calling* ns's `:include`, analysis fails with
 ``Unable to find `jqt` within the global namespace``.
 
 ### Nullable C strings
@@ -121,17 +121,17 @@ exist.
 and parsing it gives `nil`. Read such files in C++ (see
 `examples/jank_synth/recompile_bench.jank`).
 
-### jank-qt handler arity
+### cljn-qt handler arity
 
 `:clicked` (and other signals whose default overload has no arguments) calls
 the handler with zero args. `(fn [_] …)` throws `Invalid call … with 0 args`,
-reported by jank-qt as a handler error, not a crash. Use `(fn [] …)`.
+reported by cljn-qt as a handler error, not a crash. Use `(fn [] …)`.
 `:value-changed`, `:toggled` and `:current-text-changed` pass one.
 
-### `qt/make` vs `jank-qt.ui` layouts
+### `qt/make` vs `cljn-qt.ui` layouts
 
 `(qt/make :QWidget {:layout :vbox})` takes a keyword. The
-`[:vbox {:spacing 6}]` form only works in `jank-qt.ui` descriptions; given to
+`[:vbox {:spacing 6}]` form only works in `cljn-qt.ui` descriptions; given to
 `qt/make` it fails with ``Objects of type `persistent_vector` are not
 nameable``.
 
@@ -151,7 +151,7 @@ arguments than it uses.
 ### Catch all three exception kinds in test step runners
 
 A `qt/later!` callback that catches only `jank.runtime.object_ref` lets
-`std::exception` and `jank.error_ref` escape. jank-qt logs `job threw: …`
+`std::exception` and `jank.error_ref` escape. cljn-qt logs `job threw: …`
 and drops the job, so a chained test never reaches `qt/stop!` and hangs
 until `timeout` kills it, with no failure line. Catch
 `cpp/jank.runtime.object_ref`, `cpp/std.exception` and
@@ -229,7 +229,7 @@ jank seems to infer the `case` result type from the `nil` branch. Avoid
 literal `nil` branches next to value-returning ones (use `(do nil)`-free
 designs: return the same kind of value from every branch, or use `cond`).
 
-### jank-qt.ui reads a vector of nodes as one node
+### cljn-qt.ui reads a vector of nodes as one node
 
 A view fn returning `[[:QWidget ...] [:QWidget ...]]` to splice two rows
 fails with "node must be [:Class props? & children]". Return a seq (`list`,

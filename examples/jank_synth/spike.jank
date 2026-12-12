@@ -9,11 +9,11 @@
 
    Params: 0 frequency (Hz), 1 level, 2 cutoff (Hz), 3 resonance (0..1).
    Driver from JSYNTH_DRIVER (default auto)."
-  (:require [jank-qt.core :as qt]
-            [jank-qt.native :as n]
-            [jank-qt.paint :as paint]
+  (:require [cljn-qt.core :as qt]
+            [cljn-qt.native :as n]
+            [cljn-qt.paint :as paint]
             [jank-synth.engine :as e])
-  (:include "jank_qt/native.hpp" "cstdlib" "cmath"))
+  (:include "cljn_qt/native.hpp" "cstdlib" "cmath"))
 
 (def waveforms
   {"saw" "WAVE_POLYBLEP_SAW"

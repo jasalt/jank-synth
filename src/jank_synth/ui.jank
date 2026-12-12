@@ -1,6 +1,6 @@
 (ns jank-synth.ui
   "Patch editor (M2). The patch is jank data; the node panels are a view of
-   it, generated from the node catalogue and kept in sync with jank-qt.ui.
+   it, generated from the node catalogue and kept in sync with cljn-qt.ui.
 
    - One panel per node: sliders for :live params (write atomics, no
      recompile), buttons for :static params (recompile), move/remove.
@@ -11,11 +11,11 @@
 
    (ui/open!) after (qt/start!) from a REPL, or ./run editor."
   (:require [clojure.string :as str]
-            [jank-qt.core :as qt]
-            [jank-qt.native :as n]
-            [jank-qt.paint :as paint]
-            [jank-qt.task :as task]
-            [jank-qt.ui :as ui]
+            [cljn-qt.core :as qt]
+            [cljn-qt.native :as n]
+            [cljn-qt.paint :as paint]
+            [cljn-qt.task :as task]
+            [cljn-qt.ui :as ui]
             [jank-synth.core :as synth]
             [jank-synth.engine :as e]
             [jank-synth.compile :as c]
@@ -24,7 +24,7 @@
             [jank-synth.seq :as seq]
             [jank-synth.midi :as midi]
             [jank-synth.samples :as samples])
-  (:include "jank_qt/native.hpp" "cmath" "QScrollArea"))
+  (:include "cljn_qt/native.hpp" "cmath" "QScrollArea"))
 
 ;; :error last error, :octave keyboard octave, :held {key note} held,
 ;; :scope samples, :source-for patch whose C++ is shown.
@@ -252,7 +252,7 @@
                    (get-in @synth/state [:layout :nodes]))
         target (first (filter #(= tid (:id %)) ns))
         retarget (fn [to] (edit! #(assoc-in % (conj path 1 :to) to)))]
-    ;; A list, not a vector: jank-qt.ui splices seqs, but reads a vector
+    ;; A list, not a vector: cljn-qt.ui splices seqs, but reads a vector
     ;; as a node.
     (list
      [:QWidget {:key "to-node" :layout [:hbox {:margins 0 :spacing 2}]}

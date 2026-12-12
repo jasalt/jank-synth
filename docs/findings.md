@@ -27,7 +27,7 @@ per-patch cost is just the generated code. **Generating full patch structs is
 fine**; no per-node precompiled helpers needed.
 
 Generated code can't be referenced from the same top-level form that declares
-it (jank-qt gotcha). Generated code registers itself (a static initialiser
+it (cljn-qt gotcha). Generated code registers itself (a static initialiser
 calls `registry::add(name, factory)`), and jank looks it up by name at runtime.
 
 ## M0.2: engine and runtime compiles in AOT binaries
@@ -97,9 +97,9 @@ every 100 ms, recompiles every few seconds and fails on any xrun.
 
 ## M0.6: spike UI
 
-`./run spike` / `./dev spike`: jank-qt window with a cutoff `QDial`,
+`./run spike` / `./dev spike`: cljn-qt window with a cutoff `QDial`,
 resonance and pitch sliders, a waveform combo box and a scope
-(`jank-qt.paint` polyline, 512 samples at ~30 fps, triggered on a rising zero
+(`cljn-qt.paint` polyline, 512 samples at ~30 fps, triggered on a rising zero
 crossing). Dial and sliders write param atomics. The combo box generates,
 compiles and swaps a new patch, ~10–12 ms per compile from the GUI thread,
 short enough not to stall the UI. `spike-test` drives it offscreen with the null
@@ -108,7 +108,7 @@ driver and checks params, recompile, the painted trace and 0 xruns.
 Gotchas hit:
 
 - **Qt's `slots` macro** broke `engine.hpp` (a member named `slots`) in JIT
-  mode only, where jank-qt's headers were included first. Don't name C++
+  mode only, where cljn-qt's headers were included first. Don't name C++
   identifiers `signals`, `slots` or `emit` in headers that may share a TU
   with Qt.
 - **Integer `/`**: `(/ i (dec n))` with integers truncated to 0, so every
@@ -154,9 +154,9 @@ Design points that came out of testing:
 ## M2: editor
 
 `./run editor`: toolbar and scope are built imperatively; the node panels are
-a `jank-qt.ui/mount!` view watching the patch state atom, placed inside a
+a `cljn-qt.ui/mount!` view watching the patch state atom, placed inside a
 `QScrollArea` with `setWidget`. Static params became checkable buttons rather
-than combo boxes, because `jank-qt.ui` can't populate combo items
+than combo boxes, because `cljn-qt.ui` can't populate combo items
 declaratively. `editor-test` drives it offscreen: sliders, buttons, add,
 move, remove, undo, an invalid move (error shown, patch kept), keyboard
 notes, preset load, the C++ view, and 0 xruns.
@@ -166,10 +166,10 @@ Gotchas hit:
 - A jank local named `slots` in `compile.jank` worked in the compiler test
   but broke codegen in the editor test, once Qt headers were loaded (see
   gotchas).
-- `:clicked` handlers get no arguments with jank-qt's default overload; a
+- `:clicked` handlers get no arguments with cljn-qt's default overload; a
   `(fn [_] …)` handler throws an arity error.
 - `qt/make` takes `:layout :vbox`, not `[:vbox]`; the vector form is only
-  for `jank-qt.ui` descriptions.
+  for `cljn-qt.ui` descriptions.
 - jank has no `clojure.edn`; presets use `read-string`, whose parse errors
   are `jank.error_ref` with no message. `file-seq` throws "TODO: port"; the
   preset listing uses `std::filesystem` in a `cpp/raw` block.
