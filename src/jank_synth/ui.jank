@@ -216,10 +216,9 @@
      (if (= :live (:kind spec))
        [:QSlider {:orientation :horizontal :minimum 0 :maximum steps :stretch 1
                   :value (->slider spec v) :object-name (wname :param id k)
+                  :quiet #{:value}
                   :on {:value-changed (fn [pos]
-                                        ;; Re-renders set :value; skip echoes.
-                                        (when (not= pos (->slider spec (synth/get-param id k)))
-                                          (report! #(synth/set! id k (<-slider spec pos)))))}}]
+                                        (report! #(synth/set! id k (<-slider spec pos))))}}]
        [:QWidget {:layout [:hbox {:margins 0 :spacing 2}] :stretch 1}
         (for [opt (if (= :text (:kind spec))
                     (sort (distinct (conj (samples/names) v)))
@@ -342,9 +341,8 @@
      [:QWidget {:key "voices" :layout [:hbox {:margins 0}]}
       [:QLabel {:text "Voices"}]
       [:QSpinBox {:object-name "voices" :minimum 1 :maximum 16 :value (or voices 1)
-                  :on {:value-changed (fn [k]
-                                        (when (not= k (synth/voice-count))
-                                          (edit! #(assoc % :voices k))))}}]
+                  :quiet #{:value}
+                  :on {:value-changed (fn [k] (edit! #(assoc % :voices k)))}}]
       [:QLabel {:key "hint" :stretch 1
                 :text "More than one voice needs an adsr in the voice chain."}]]
      (for [section [:voice :chain :fx :mod]
@@ -457,10 +455,10 @@
                         :value (->slider spec (or v (synth/get-param tid tk)))
                         :tool-tip (if v (str (name tk) " " (fmt v)) "click the box below to lock")
                         :object-name (str "lock-" st)
+                        :quiet #{:value}
                         :on {:value-changed (fn [pos]
-                                              (let [cur (get-in @grid [:locks st target])]
-                                                (when (and cur (not= pos (->slider spec cur)))
-                                                  (set-lock! st (<-slider spec pos)))))}}]
+                                              (when (some? (get-in @grid [:locks st target]))
+                                                (set-lock! st (<-slider spec pos))))}}]
              [:QPushButton {:checkable true :checked (some? v) :object-name (str "lock-on-" st)
                             :maximum-size {:width 26 :height 14}
                             :style-sheet "QPushButton:checked { background: #e0b05e }"
@@ -479,13 +477,13 @@
                      :on {:clicked (fn [] (swap! grid update :playing? not) (sync-seq!))}}]
       [:QLabel {:text "BPM"}]
       [:QSpinBox {:object-name "seq-bpm" :minimum 30 :maximum 300 :value bpm
-                  :on {:value-changed (fn [b] (when (not= b (:bpm @grid))
-                                                (swap! grid assoc :bpm b) (sync-seq!)))}}]
+                  :quiet #{:value}
+                  :on {:value-changed (fn [b] (swap! grid assoc :bpm b) (sync-seq!))}}]
       [:QLabel {:text "Swing %"}]
       [:QSpinBox {:object-name "seq-swing" :minimum 0 :maximum 75 :single-step 5 :value (or swing 0)
                   :tool-tip "Delay every second step (33 ≈ triplet shuffle)"
-                  :on {:value-changed (fn [x] (when (not= x (:swing @grid))
-                                                (swap! grid assoc :swing x) (sync-seq!)))}}]
+                  :quiet #{:value}
+                  :on {:value-changed (fn [x] (swap! grid assoc :swing x) (sync-seq!))}}]
       [:QLabel {:key "hint" :stretch 1
                 :text (if (< voices (count rows))
                         (str "Rows play voices 0–" (dec (count rows)) "; this patch has "
@@ -495,8 +493,8 @@
        [:QWidget {:key (str "row" r) :layout [:hbox {:margins 0 :spacing 1}]}
         [:QSpinBox {:object-name (str "seq-note-" r) :minimum 0 :maximum 127 :value note
                     :tool-tip "MIDI note" :maximum-size {:width 60 :height 24}
-                    :on {:value-changed (fn [n] (when (not= n (get-in @grid [:rows r :note]))
-                                                  (swap! grid assoc-in [:rows r :note] n) (sync-seq!)))}}]
+                    :quiet #{:value}
+                    :on {:value-changed (fn [n] (swap! grid assoc-in [:rows r :note] n) (sync-seq!))}}]
         (for [st (range 16)]
           [:QPushButton {:key (str st) :checkable true :checked (contains? on st)
                          :object-name (str "seq-" r "-" st)
