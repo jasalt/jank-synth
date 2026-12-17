@@ -4,6 +4,7 @@
    add/move/remove edit the patch, the keyboard plays notes, presets load,
    undo works, and errors show. Screenshot to target/editor.png."
   (:require [cljn-qt.core :as qt]
+            [cljn-qt.ui :as qui]
             [jank-synth.core :as synth]
             [jank-synth.engine :as e]
             [jank-synth.midi :as midi]
@@ -66,6 +67,7 @@ inline bool save(long long id, char const *path) {
                       :chain [[:svf {:cutoff 1200 :res 0.2}] [:adsr {}] [:limiter {}]]})
   (let [swaps (atom 0)
         win (atom nil)
+        renders (atom nil)
         find (fn [nm] (qt/find @win nm))]
     (qt/run!
       (fn []
@@ -271,7 +273,18 @@ inline bool save(long long id, char const *path) {
           #(do (cpp/jsynth_editor_test.wait_ms 300) (ui/refresh-views!))
           #(check "screenshot" (cpp/jsynth_editor_test.save (cpp/cast cpp/long @win) "target/editor.png"))
           #(synth/note-off!)
-          #(check "no xruns" (zero? (:xruns (e/stats)))))))
+          #(check "no xruns" (zero? (:xruns (e/stats))))
+          ;; Closing the window ends both mounts: no tree, no more renders.
+          #(qt/destroy! @win)
+          #(let [{:keys [mount seq-mount]} @ui/windows]
+             (check "closed window ends the mounts"
+                    (every? nil? [(qui/root mount) (qui/root seq-mount)]))
+             (reset! renders (mapv (comp :renders qui/stats) [mount seq-mount]))
+             (swap! ui/samples-loaded inc)
+             (swap! ui/grid assoc :bpm 101))
+          #(let [{:keys [mount seq-mount]} @ui/windows]
+             (check "ended mounts don't render"
+                    (= @renders (mapv (comp :renders qui/stats) [mount seq-mount])))))))
       {:on-error :quit})
   (synth/stop!)
   (if (empty? @failures)

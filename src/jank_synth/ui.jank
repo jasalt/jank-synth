@@ -24,7 +24,7 @@
             [jank-synth.seq :as seq]
             [jank-synth.midi :as midi]
             [jank-synth.samples :as samples])
-  (:include "cljn_qt/native.hpp" "cmath" "QScrollArea"))
+  (:include "cljn_qt/native.hpp" "cmath"))
 
 ;; :error last error, :octave keyboard octave, :held {key note} held,
 ;; :scope samples, :source-for patch whose C++ is shown.
@@ -595,11 +595,6 @@
     (doseq [t (sort (keys nodes/catalogue))] (cpp/.addItem c (name t))))
   (qt/set! combo :current-text "svf"))
 
-(defn- set-scroll-widget! [area w]
-  (n/with [a QScrollArea area
-           c QWidget w]
-    (cpp/.setWidget a c)))
-
 (defn refresh-views!
   "Read the scope and spectrum from the engine and repaint them."
   ([] (let [{:keys [scope spectrum]} @windows] (refresh-views! scope spectrum)))
@@ -691,8 +686,8 @@
                                       :style-sheet "color: #e05050"} win)
         status (qt/make :QLabel {:object-name "status"} win)
         timer (qt/make :QTimer {:interval 33} win)
-        mount (ui/mount! 0 #'nodes-view {:watch [synth/state midi/config samples-loaded]})]
-    (set-scroll-widget! area (ui/root mount))
+        ;; Both mounts sit inside win, so closing it ends them and their watches.
+        mount (ui/mount! area #'nodes-view {:watch [synth/state midi/config samples-loaded]})]
     (refresh-presets! preset-box nil)
     (fill-types! types)
     (reset! windows {:win win :mount mount :seq-mount seq-mount :scope scope :spectrum spectrum
