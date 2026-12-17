@@ -128,13 +128,6 @@ the handler with zero args. `(fn [_] …)` throws `Invalid call … with 0 args`
 reported by cljn-qt as a handler error, not a crash. Use `(fn [] …)`.
 `:value-changed`, `:toggled` and `:current-text-changed` pass one.
 
-### `qt/make` vs `cljn-qt.ui` layouts
-
-`(qt/make :QWidget {:layout :vbox})` takes a keyword. The
-`[:vbox {:spacing 6}]` form only works in `cljn-qt.ui` descriptions; given to
-`qt/make` it fails with ``Objects of type `persistent_vector` are not
-nameable``.
-
 ### No `clojure.edn`, no `file-seq`
 
 `read-string` reads EDN-like data. On bad input it throws `jank.error_ref`,
