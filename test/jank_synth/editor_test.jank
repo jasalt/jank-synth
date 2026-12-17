@@ -72,6 +72,7 @@ inline bool save(long long id, char const *path) {
         find (fn [nm] (qt/find @win nm))]
     (qt/run!
       (fn []
+        (qt/set! (qt/app) :quit-on-last-window-closed false)
         (reset! win (ui/open!))
         (steps 250
           ;; samples/ loads in the background; 250 ms is plenty for one file.
@@ -282,13 +283,18 @@ inline bool save(long long id, char const *path) {
           #(synth/note-off!)
           #(check "no xruns" (zero? (:xruns (e/stats))))
           ;; Closing the window ends both mounts: no tree, no more renders.
-          #(qt/destroy! @win)
+          #(qt/invoke! @win :close)
           #(let [{:keys [mount seq-mount]} @ui/windows]
+             (check "close destroys editor" (not (qt/alive? @win)))
              (check "closed window ends the mounts"
                     (every? nil? [(qui/root mount) (qui/root seq-mount)]))
              (reset! renders (render-counts))
              (swap! ui/samples-loaded inc)
-             (swap! ui/grid assoc :bpm 101))
+             (swap! ui/grid assoc :bpm 101)
+             (let [path "target/editor-test-midi.edn"
+                   saved (slurp path)]
+               (swap! midi/config update :cc assoc [nil 99] [:adsr :sustain])
+               (check "closed editor no longer saves MIDI mappings" (= saved (slurp path)))))
           #(check "ended mounts don't render" (= @renders (render-counts))))))
       {:on-error :quit})
   (synth/stop!)

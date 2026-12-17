@@ -24,7 +24,7 @@
             [jank-synth.seq :as seq]
             [jank-synth.midi :as midi]
             [jank-synth.samples :as samples])
-  (:include "cljn_qt/native.hpp" "cmath"))
+  (:include "cljn_qt/typed.hpp" "cmath"))
 
 ;; :error last error, :octave keyboard octave, :held {key note} held,
 ;; :scope samples, :source-for patch whose C++ is shown.
@@ -688,16 +688,16 @@
         mount (ui/mount! area #'nodes-view {:watch [[synth/state :layout] midi/config samples-loaded]})]
     (refresh-presets! preset-box nil)
     (fill-types! types)
+    ;; The editor state is global; retire the previous persistence watch on reopen.
+    (when-let [cancel! (:cancel-save-cc! @windows)] (cancel!))
     (reset! windows {:win win :mount mount :seq-mount seq-mount :scope scope :spectrum spectrum
                      :error-label error-label :presets preset-box})
     (sync-seq!)
     (load-samples-async! win)
     (report! #(midi/load-mappings!))
     ;; Learned CC mappings persist in midi.edn.
-    (add-watch midi/config ::save-cc
-               (fn [_ _ old new]
-                 (when (not= (:cc old) (:cc new))
-                   (report! #(midi/save-mappings!)))))
+    (swap! windows assoc :cancel-save-cc!
+           (ui/subscribe! win [midi/config :cc] (fn [_ _] (report! midi/save-mappings!))))
     ;; MIDI is optional: no sequencer device (containers) -> say so.
     (swap! view-state assoc :midi
            (try (let [n (midi/open!)] (str "MIDI: " n " source" (when (not= 1 n) "s")))
@@ -728,5 +728,8 @@
     (qt/on! timer :timeout
             #(tick! {:scope scope :spectrum spectrum :status status :undo undo :redo redo :source source}))
     (n/with [t QTimer timer] (cpp/.start t))
+    (n/with [widget QWidget win]
+      (cpp/.setAttribute widget cpp/Qt.WA_DeleteOnClose)
+      nil)
     (qt/show! win)
     win))
