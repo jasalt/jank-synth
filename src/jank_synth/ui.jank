@@ -677,7 +677,7 @@
         views (qt/make :QWidget {:layout :hbox} win)
         scope (paint/make #'draw-scope {:object-name "scope" :minimum-size {:width 290 :height 150}} views)
         spectrum (paint/make #'draw-spectrum {:object-name "spectrum" :minimum-size {:width 290 :height 150}} views)
-        seq-mount (ui/mount! win #'seq-view {:watch [grid synth/state]})
+        seq-mount (ui/mount! win #'seq-view {:watch [grid [synth/state :layout]]})
         area (qt/make :QScrollArea {:object-name "nodes" :widget-resizable true} win)
         source (qt/make :QPlainTextEdit {:object-name "source" :read-only true :visible false
                                          :minimum-size {:width 600 :height 220}
@@ -687,7 +687,7 @@
         status (qt/make :QLabel {:object-name "status"} win)
         timer (qt/make :QTimer {:interval 33} win)
         ;; Both mounts sit inside win, so closing it ends them and their watches.
-        mount (ui/mount! area #'nodes-view {:watch [synth/state midi/config samples-loaded]})]
+        mount (ui/mount! area #'nodes-view {:watch [[synth/state :layout] midi/config samples-loaded]})]
     (refresh-presets! preset-box nil)
     (fill-types! types)
     (reset! windows {:win win :mount mount :seq-mount seq-mount :scope scope :spectrum spectrum

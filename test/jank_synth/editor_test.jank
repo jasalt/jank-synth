@@ -68,6 +68,7 @@ inline bool save(long long id, char const *path) {
   (let [swaps (atom 0)
         win (atom nil)
         renders (atom nil)
+        render-counts (fn [] (mapv (comp :renders qui/stats) ((juxt :mount :seq-mount) @ui/windows)))
         find (fn [nm] (qt/find @win nm))]
     (qt/run!
       (fn []
@@ -268,6 +269,12 @@ inline bool save(long long id, char const *path) {
           #(do (check "wobble loaded with mods" (= 3 (count (:mod (synth/patch)))))
                (check "mod panels" (every? find ["node-lfo" "node-env" "node-pwm"]))
                (qt/set! (find "show-source") :checked false))
+          ;; Notes update the counter, not the editor or sequencer inputs.
+          #(do (reset! renders (render-counts))
+               (dotimes [_ 100] (synth/note-on! 45) (synth/note-off!)))
+          #(let [after (render-counts)]
+             (println "Editor and sequencer renders across 100 notes:" @renders "->" after)
+             (check "notes skip both views" (= @renders after)))
           ;; A held note so the scope and spectrum show something.
           #(synth/note-on! 45 1.0)
           #(do (cpp/jsynth_editor_test.wait_ms 300) (ui/refresh-views!))
@@ -279,12 +286,10 @@ inline bool save(long long id, char const *path) {
           #(let [{:keys [mount seq-mount]} @ui/windows]
              (check "closed window ends the mounts"
                     (every? nil? [(qui/root mount) (qui/root seq-mount)]))
-             (reset! renders (mapv (comp :renders qui/stats) [mount seq-mount]))
+             (reset! renders (render-counts))
              (swap! ui/samples-loaded inc)
              (swap! ui/grid assoc :bpm 101))
-          #(let [{:keys [mount seq-mount]} @ui/windows]
-             (check "ended mounts don't render"
-                    (= @renders (mapv (comp :renders qui/stats) [mount seq-mount])))))))
+          #(check "ended mounts don't render" (= @renders (render-counts))))))
       {:on-error :quit})
   (synth/stop!)
   (if (empty? @failures)
