@@ -122,12 +122,7 @@
   "Point the engine's locks at the slots of layout lo (they move when a
    recompile switches banks)."
   [locks lo]
-  (let [r (lock-slots locks lo)]
-    (dotimes [s max-steps]
-      (let [ls (get r s)]
-        (dotimes [j max-locks]
-          (let [[slot v] (get ls j)]
-            (e/seq-set-lock! s j (or slot -1) (or v 0))))))))
+  (e/seq-locks! (lock-slots locks lo)))
 
 ;; Re-aim locks whenever the patch layout changes.
 (add-watch synth/state ::locks
@@ -138,16 +133,8 @@
 (defn load!
   "Write pattern p into the engine without starting or stopping it."
   [p]
-  (let [{:keys [bpm steps per-beat gate swing tracks] :as n} (normalise p)]
-    (e/seq-set-timing! bpm steps per-beat gate)
-    (e/seq-set-swing! swing)
-    (dotimes [t max-tracks]
-      (let [{:keys [voice] st :steps} (get tracks t)]
-        (e/seq-set-voice! t (if voice voice -1))
-        (dotimes [s max-steps]
-          (let [[note vel] (when st (get st (mod s (max 1 (count st)))))]
-            (e/seq-set-step! t s (if note note -1) (or vel 0))))))
-    (write-locks! (:locks n) (:layout @synth/state))
+  (let [n (normalise p)]
+    (e/seq-pattern! n (lock-slots (:locks n) (:layout @synth/state)))
     (reset! pattern p)
     n))
 

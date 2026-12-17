@@ -11,13 +11,12 @@
                  machines without audio (CI, VMs)
      :auto       :portaudio, falling back to :null
    Offline rendering (render!) works only while stopped."
-  (:include "jank_synth/engine.hpp"))
+  (:include "jank_synth/control.hpp"))
 
 (defonce state (atom {:driver :none :patch nil :version 0}))
 
-(defn- ->long [x] (cpp/cast cpp/long x))
-(defn- ->int [x] (cpp/cast cpp/int x))
-(defn- ->double [x] (cpp/cast cpp/double (double x)))
+(defmacro ^:private ->int [x] `(cpp/cast cpp/int ~x))
+(defmacro ^:private ->double [x] `(cpp/cast cpp/double ~x))
 
 ;; ---- drivers ----------------------------------------------------------------
 
@@ -98,6 +97,10 @@
 ;; ---- sequencer (low level; see jank-synth.seq) -------------------------------
 
 (defn seq-play! [on?] (cpp/jsynth.seq_play (boolean on?)) on?)
+(defn seq-pattern! [{:keys [bpm steps per-beat gate swing tracks]} resolved]
+  (cpp/jsynth.control.pattern (->double bpm) (->int steps) (->int per-beat) (->double gate) (->double swing)
+                              (mapv (juxt :voice :steps) tracks) resolved))
+(defn seq-locks! [resolved] (cpp/jsynth.control.locks resolved))
 (defn seq-playing? [] (cpp/jsynth.seq_playing))
 (defn seq-set-step! [track step note vel]
   (cpp/jsynth.seq_set (->int track) (->int step) (->double note) (->double vel)))
@@ -121,14 +124,9 @@
 (defn set-fade-ms! [ms] (cpp/jsynth.set_fade_ms (->double ms)) ms)
 
 (defn stats []
-  {:driver (driver)
-   :sample-rate (sample-rate)
-   :blocks (cpp/jsynth.blocks)
-   :frames (cpp/jsynth.frames)
-   :xruns (cpp/jsynth.xruns)
-   :swaps (cpp/jsynth.swaps)
-   :max-block-us (/ (cpp/jsynth.max_block_ns) 1000.0)
-   :last-block-us (/ (cpp/jsynth.last_block_ns) 1000.0)})
+  (let [[driver rate blocks frames xruns swaps worst last-us] (cpp/jsynth.control.meters)]
+    {:driver (keyword driver) :sample-rate rate :blocks blocks :frames frames
+     :xruns xruns :swaps swaps :max-block-us worst :last-block-us last-us}))
 
 (defn reset-stats! [] (cpp/jsynth.reset_stats) nil)
 
@@ -136,8 +134,7 @@
   "Spectrum of the latest 2048 output samples: `bands` log-spaced bands
    from 20 Hz to 20 kHz, in dB (a full-scale sine peaks near 0)."
   [bands]
-  (let [k (cpp/jsynth.spectrum (->int bands))]
-    (mapv #(cpp/jsynth.spectrum_at (->int %)) (range k))))
+  (cpp/jsynth.control.spectrum_values (->int bands)))
 
 (defn band-hz
   "Lower edge of band b of n (see spectrum)."
@@ -147,8 +144,7 @@
 (defn scope
   "The latest n output samples as a vector of doubles."
   [n]
-  (let [k (cpp/jsynth.scope_snapshot (->int n))]
-    (mapv #(cpp/jsynth.scope_at (->int %)) (range k))))
+  (cpp/jsynth.control.scope_values (->int n)))
 
 ;; ---- offline ----------------------------------------------------------------
 
@@ -166,4 +162,4 @@
 (defn offline-samples
   "Samples [from, to) of the last offline render."
   [from to]
-  (mapv #(cpp/jsynth.offline_at (->int %)) (range from to)))
+  (cpp/jsynth.control.offline_values (->int from) (->int to)))

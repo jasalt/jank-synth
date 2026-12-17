@@ -410,9 +410,10 @@
 (defn- sync-seq!
   "Push the grid to the engine; play or stop to match."
   []
-  (let [g @grid]
-    (report! #(do (seq/load! (grid->pattern g))
-                  (if (:playing? g) (seq/play!) (seq/stop!))))))
+  (let [g @grid pattern (grid->pattern g)]
+    (report! #(if (:playing? g)
+                (seq/play! pattern)
+                (do (seq/load! pattern) (seq/stop!))))))
 
 (defn- lock-lane
   "Parameter locks for one [node param]: pick it, then per step a toggle and
@@ -597,39 +598,44 @@
   "Read the scope and spectrum from the engine and repaint them."
   ([] (let [{:keys [scope spectrum]} @windows] (refresh-views! scope spectrum)))
   ([scope spectrum]
-   (let [raw (e/scope 1024)
-         i (trigger-index raw)]
-     (swap! view-state assoc :scope (subvec raw i (+ i 512))))
-   (paint/update! scope)
-   (when (qt/get spectrum :visible)
-     (swap! view-state assoc :spectrum (e/spectrum spectrum-bands))
-     (paint/update! spectrum))))
+   (n/with [wave QWidget scope bands QWidget spectrum]
+     (when (cpp/.isVisible wave)
+       (let [raw (e/scope 1024) i (trigger-index raw)]
+         (swap! view-state assoc :scope (subvec raw i (+ i 512))))
+       (cpp/.update wave) nil)
+     (when (cpp/.isVisible bands)
+       (swap! view-state assoc :spectrum (e/spectrum spectrum-bands))
+       (cpp/.update bands) nil))))
 
 (defn tick!
   "Every ~33 ms: scope, stats, error, undo buttons, C++ view."
-  [{:keys [scope spectrum status error undo redo source]}]
+  [{:keys [scope spectrum status error-label undo redo source]}]
   ;; Not report!: that clears the error line on every successful tick.
   (when (midi/open?)
     (try (midi/pump!)
          (catch cpp/jank.runtime.object_ref ex
            (swap! view-state assoc :error (str "MIDI: " (or (ex-message ex) (pr-str ex)))))))
   (refresh-views! scope spectrum)
-  (let [{:keys [driver xruns swaps max-block-us]} (e/stats)
-        {:keys [octave error]} @view-state]
-    (qt/set! status :text (str "keys A–K play C" octave ", Z/X octave · " (name driver)
-                               " · " (int (e/sample-rate)) " Hz · swaps " swaps
-                               " · xruns " xruns " · worst block " (int max-block-us) " µs"
-                               " · " (:midi @view-state) " · " (:samples @view-state)))
-    (qt/set! (:error-label @windows) :text (or error ""))
-    (qt/set! (:error-label @windows) :visible (boolean error)))
-  (let [h @synth/history]
-    (qt/set! undo :enabled (boolean (seq (:undo h))))
-    (qt/set! redo :enabled (boolean (seq (:redo h)))))
-  (when (qt/get source :visible)
-    (let [p (synth/patch)]
-      (when (not= p (:source-for @view-state))
-        (swap! view-state assoc :source-for p)
-        (qt/set! source :plain-text (str (synth/source)))))))
+  (let [{:keys [driver sample-rate xruns swaps max-block-us]} (e/stats)
+        {:keys [octave error midi samples source-for]} @view-state
+        h @synth/history
+        text (str "keys A–K play C" octave ", Z/X octave · " (name driver)
+                  " · " (int sample-rate) " Hz · swaps " swaps
+                  " · xruns " xruns " · worst block " (int max-block-us) " µs"
+                  " · " midi " · " samples)]
+    (n/with [info QLabel status warning QLabel error-label
+             back QPushButton undo forward QPushButton redo code QPlainTextEdit source]
+      (cpp/.setText info (cpp/jqt.conv.to_qstring text))
+      (cpp/.setText warning (cpp/jqt.conv.to_qstring (or error "")))
+      (cpp/.setVisible warning (boolean error))
+      (cpp/.setEnabled back (boolean (seq (:undo h))))
+      (cpp/.setEnabled forward (boolean (seq (:redo h))))
+      (when (cpp/.isVisible code)
+        (let [p (synth/patch)]
+          (when (not= p source-for)
+            (cpp/.setPlainText code (cpp/jqt.conv.to_qstring (str (synth/source))))
+            (swap! view-state assoc :source-for p))))
+      nil)))
 
 (defonce samples-loaded (atom 0)) ; bumped when a load finishes: re-render panels
 
@@ -726,7 +732,7 @@
     (doseq [ev [:key-press :key-release]]
       (qt/on-event! win ev #(key-event! %)))
     (qt/on! timer :timeout
-            #(tick! {:scope scope :spectrum spectrum :status status :undo undo :redo redo :source source}))
+            #(tick! {:scope scope :spectrum spectrum :status status :error-label error-label :undo undo :redo redo :source source}))
     (n/with [t QTimer timer] (cpp/.start t))
     (n/with [widget QWidget win]
       (cpp/.setAttribute widget cpp/Qt.WA_DeleteOnClose)

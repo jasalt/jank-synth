@@ -17,7 +17,7 @@
   (:require [clojure.string :as str]
             [jank-synth.core :as synth]
             [jank-synth.nodes :as nodes])
-  (:include "jank_synth/midi.hpp"))
+  (:include "jank_synth/control.hpp"))
 
 (def kinds {1 :note-on 2 :note-off 3 :cc 4 :pitch-bend 5 :program})
 
@@ -142,13 +142,11 @@
   "Handle every queued event; returns how many. Call from one thread."
   []
   (loop [n 0]
-    (let [k (cpp/jsynth.midi.poll)]
-      (if (zero? k)
-        n
-        (let [ev {:kind (kinds k) :channel (cpp/jsynth.midi.last_channel)
-                  :a (cpp/jsynth.midi.last_a) :b (cpp/jsynth.midi.last_b)}]
-          (handle! ev)
-          (doseq [f (:handlers @config)] (f ev))
-          (recur (inc n)))))))
+    (if-let [[k channel a b] (cpp/jsynth.control.event)]
+      (let [ev {:kind (kinds k) :channel channel :a a :b b}]
+        (handle! ev)
+        (doseq [f (:handlers @config)] (f ev))
+        (recur (inc n)))
+      n)))
 
 (defn dropped [] (cpp/jsynth.midi.dropped))
