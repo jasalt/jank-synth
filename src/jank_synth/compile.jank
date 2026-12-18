@@ -381,8 +381,6 @@
      voice_t voices_[N];  fx members;
      process: clear out, render each voice, fx per sample, post per block }"
   [name lo]
-  ;; Not `slots`: a local of that name breaks codegen once Qt's `slots`
-  ;; macro is loaded (docs/gotchas.md).
   (let [{nodes :nodes slot-map :slots nv :voices} lo
         envs (into {} (map (fn [n] [(:id n) (node-env n slot-map)]) nodes))
         spec #(nodes/node (:type %))

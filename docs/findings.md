@@ -108,9 +108,8 @@ driver and checks params, recompile, the painted trace and 0 xruns.
 Gotchas hit:
 
 - **Qt's `slots` macro** broke `engine.hpp` (a member named `slots`) in JIT
-  mode only, where cljn-qt's headers were included first. Don't name C++
-  identifiers `signals`, `slots` or `emit` in headers that may share a TU
-  with Qt.
+  mode only, where cljn-qt's headers were included first. The shared
+  compiler flags now disable these macros with `QT_NO_KEYWORDS`.
 - **Integer `/`**: `(/ i (dec n))` with integers truncated to 0, so every
   scope point had x = 0 and the trace drew as a flat line. The test only
   caught it once it checked the trace's vertical span, not just its pixel count.

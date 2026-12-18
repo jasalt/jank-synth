@@ -50,7 +50,13 @@ plain function pointer, and a lambda returning `T*` doesn't convert to it.
 
 ## C++ inside jank
 
-### Qt macros clash with ordinary identifiers in headers
+### Keep Qt keyword macros disabled in JIT and AOT builds
+
+`scripts/env.sh` passes `-D QT_NO_KEYWORDS` to both `./dev` and `./build.sh`,
+matching cljn-qt. Keep the two arguments separate in custom jank commands.
+Use `Q_SIGNALS:`, `public Q_SLOTS:` and `Q_EMIT` in raw C++ rather than
+`signals:`, `public slots:` and `emit`. Restart an existing REPL to pick up
+compiler flags; reloading a namespace cannot change already included headers.
 
 A member named `slots` in `engine.hpp` compiled in AOT but failed in
 `./dev spike`, where cljn-qt's Qt headers were included first:
@@ -60,16 +66,14 @@ engine.hpp:33:17: error: structured binding declaration not permitted in this co
     patch *slots[size]{};
 ```
 
-Qt `#define`s `signals`, `slots` and `emit`. Don't use those names in any
-header that may share a translation unit with Qt.
-
-The same goes for **jank locals** in any namespace loaded into a process
-that also loads Qt. jank turns closure captures into C++ struct members, so
+Without the flag, Qt defines `signals`, `slots` and `emit` as macros.
+This also affects **jank locals**: jank turns closure captures into C++
+struct members, so
 `(let [{:keys [slots]} lo] (map (fn [n] … slots …) …))` in `compile.jank`
 worked in the patch-compiler test but failed in the editor test with
 `ISO C++11 does not allow access declarations` on
-`struct …_ctx{jank::runtime::object_ref slots;`. Name such locals
-something else (`slot-map`).
+`struct …_ctx{jank::runtime::object_ref slots;`. `spike-test` now captures
+all three names after loading Qt headers to catch regressions.
 
 ### DaisySP objects need value initialisation
 

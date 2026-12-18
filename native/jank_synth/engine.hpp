@@ -32,7 +32,7 @@ namespace jsynth
   struct retire_queue
   {
     static constexpr int size = 64;
-    patch *items[size]{}; // not `slots`: Qt #defines it (Qt headers may come first)
+    patch *items[size]{};
     std::atomic<unsigned> head{ 0 }, tail{ 0 };
 
     bool push(patch *p) // audio thread

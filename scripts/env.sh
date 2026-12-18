@@ -33,7 +33,8 @@ if [[ ! -f $synth_lib || -n $(find "$root/native" -newer "$synth_lib" \( -name '
     "${synth_srcs[@]}" $(pkg-config --cflags --libs alsa) -o "$synth_lib"
 fi
 
-jank_flags=()
+# Keep Qt macros out of native identifiers and generated closure members.
+jank_flags=(-D QT_NO_KEYWORDS)
 for f in $(pkg-config --cflags --libs Qt6Widgets portaudio-2.0 alsa); do
   case $f in
     -I*|-D*|-L*) jank_flags+=("${f:0:2}" "${f:2}") ;;

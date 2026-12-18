@@ -53,7 +53,13 @@ inline int trace_height(long long id) {
                            (swap! failures conj "step threw a jank runtime error")))
                     (apply steps ms (rest fs))))))
 
+;; Qt headers precede this closure, whose captures become C++ members.
+(defn- capture-keywords [m]
+  (let [signals (:signals m) slots (:slots m) emit (:emit m)]
+    (fn [] [signals slots emit])))
+
 (defn -main [& _]
+  (check "Qt keyword captures" (= [1 2 3] ((capture-keywords {:signals 1 :slots 2 :emit 3}))))
   (e/start! {:driver :null})
   (e/set-gain! 0.5)
   (spike/recompile!)
