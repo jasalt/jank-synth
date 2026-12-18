@@ -580,18 +580,12 @@
 (defonce windows (atom nil))
 
 (defn- refresh-presets! [combo current]
-  (n/with [c QComboBox combo]
-    (let [want (vec (presets/list-presets))
-          have (vec (for [i (range (cpp/.count c))]
-                      (str (cpp/.toStdString (cpp/.itemText c (cpp/cast cpp/int i))))))]
-      (when (not= want have)
-        (cpp/.clear c)
-        (doseq [p want] (cpp/.addItem c (str p))))))
+  ;; set-items! skips unchanged lists and blocks signals while repopulating.
+  (qt/set-items! combo (mapv str (presets/list-presets)))
   (when current (qt/set! combo :current-text current)))
 
 (defn- fill-types! [combo]
-  (n/with [c QComboBox combo]
-    (doseq [t (sort (keys nodes/catalogue))] (cpp/.addItem c (name t))))
+  (qt/set-items! combo (mapv name (sort (keys nodes/catalogue))))
   (qt/set! combo :current-text "svf"))
 
 (defn refresh-views!
@@ -733,7 +727,7 @@
       (qt/on-event! win ev #(key-event! %)))
     (qt/on! timer :timeout
             #(tick! {:scope scope :spectrum spectrum :status status :error-label error-label :undo undo :redo redo :source source}))
-    (n/with [t QTimer timer] (cpp/.start t))
+    (qt/invoke! timer :start)
     (n/with [widget QWidget win]
       (cpp/.setAttribute widget cpp/Qt.WA_DeleteOnClose)
       nil)

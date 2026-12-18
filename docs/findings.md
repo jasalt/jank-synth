@@ -155,8 +155,8 @@ Design points that came out of testing:
 `./run editor`: toolbar and scope are built imperatively; the node panels are
 a `cljn-qt.ui/mount!` view watching the patch state atom, placed inside a
 `QScrollArea` with `setWidget`. Static params became checkable buttons rather
-than combo boxes, because `cljn-qt.ui` can't populate combo items
-declaratively. `editor-test` drives it offscreen: sliders, buttons, add,
+than combo boxes (a design choice; `cljn-qt.ui` populates combo items
+with `:items`, and `qt/set-items!` does it imperatively). `editor-test` drives it offscreen: sliders, buttons, add,
 move, remove, undo, an invalid move (error shown, patch kept), keyboard
 notes, preset load, the C++ view, and 0 xruns.
 
