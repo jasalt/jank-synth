@@ -154,7 +154,14 @@
       (let [old (:patch @state)]
         (c/validate p)              ; range check before touching the engine
         (e/set-param! slot v)
-        (swap! state #(-> % (assoc :patch p) (assoc-in [:layout :values slot] v)))
+        ;; The editor reads per-node :values (ui/param-row), so keep them in
+        ;; step with the slot map; otherwise MIDI/REPL changes don't show.
+        (swap! state
+               (fn [s]
+                 (let [ni (first (keep-indexed #(when (= id (:id %2)) %1)
+                                               (get-in s [:layout :nodes])))]
+                   (cond-> (-> s (assoc :patch p) (assoc-in [:layout :values slot] v))
+                     ni (assoc-in [:layout :nodes ni :values k] v)))))
         (remember! old [id k]))
       (load-patch! p))
     v))

@@ -381,6 +381,8 @@
     (synth/set! :svf :cutoff 500)
     (check "set! writes live param" (< (abs (- 500 (synth/get-param :svf :cutoff))) 1e-3))
     (check "set! updates patch data" (= 500 (get-in (synth/patch) [:chain 0 1 :cutoff])))
+    (check "set! updates node values (editor reads these)"
+           (= 500 (get-in (first (filter #(= :svf (:id %)) (:nodes (:layout @synth/state)))) [:values :cutoff])))
     (check "set! validates range" (error-of #(synth/set! :svf :cutoff -5)))
     (check "bad set! leaves value" (< (abs (- 500 (synth/get-param :svf :cutoff))) 1e-3))
     (check "set! unknown node" (= :nope (:id (second (error-of #(synth/set! :nope :x 1))))))
