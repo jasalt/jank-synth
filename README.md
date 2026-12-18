@@ -46,7 +46,7 @@ cd jank-synth
 devenv shell            # first time: builds jank
 ```
 
-Tested with jank `main` at `15a4be957` and cljn-qt at `f12279d` (2026-12). jank is pre-alpha; other
+Tested with jank `main` at `15a4be957` and cljn-qt at `0879b99` (2026-12). jank is pre-alpha; other
 revisions may break things (see [docs/gotchas.md](docs/gotchas.md)).
 
 If you cloned without `--recurse-submodules`, run
